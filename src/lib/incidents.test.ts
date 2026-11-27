@@ -77,3 +77,27 @@ describe('identifiants à suivre', () => {
     expect(isIdLike('user', 'alice')).toBe(false);
   });
 });
+
+describe('sessions utilisateur Windows', () => {
+  it('relie chaque ouverture de session à sa fermeture et distingue les comptes de service', async () => {
+    const { buildSessions } = await import('./sessions');
+    let n = 0;
+    const ev = (id: string, time: number, data: Record<string, string>) => ({
+      id: n, n: ++n, raw: '', extra: [], lv: 'info' as const, level: 'info' as const, levelGuess: false, format: 'windows' as const, time, msg: '', source: 'Microsoft-Windows-Security-Auditing', fields: null,
+      win: { id, provider: 'Microsoft-Windows-Security-Auditing', data, system: {} },
+    });
+    const t = (m: number) => Date.UTC(2026, 10, 27, 9, m, 0);
+    const s = buildSessions([
+      ev('4624', t(0), { TargetLogonId: '0x1a2b3c', TargetUserName: 'alice', TargetDomainName: 'CORP', LogonType: '10', IpAddress: '192.0.2.44' }),
+      ev('4624', t(1), { TargetLogonId: '0x3e7', TargetUserName: 'SYSTEM', TargetDomainName: 'NT AUTHORITY', LogonType: '5', IpAddress: '-' }),
+      ev('4624', t(2), { TargetLogonId: '0x4d5e6f', TargetUserName: 'SRV01$', TargetDomainName: 'CORP', LogonType: '3', IpAddress: '192.0.2.10' }),
+      ev('4634', t(30), { TargetLogonId: '0x1a2b3c', TargetUserName: 'alice' }),
+      ev('4624', t(40), { TargetLogonId: '0x7a8b9c', TargetUserName: 'bob', TargetDomainName: 'CORP', LogonType: '2', IpAddress: '127.0.0.1' }),
+      ev('4625', t(41), { TargetLogonId: '0x0', TargetUserName: 'mallory' }),
+    ]);
+    expect(s.map((x) => [x.user, x.human, x.end === null ? null : (x.end - x.start!) / 60000])).toEqual([
+      ['alice', true, 30], ['SYSTEM', false, null], ['SRV01$', false, null], ['bob', true, null],
+    ]);
+    expect(s[0]).toMatchObject({ type: '10', ip: '192.0.2.44', domain: 'CORP', logonId: '0x1a2b3c' });
+  });
+});

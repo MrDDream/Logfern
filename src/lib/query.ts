@@ -21,7 +21,7 @@ interface Term {
 export interface Query { terms: Term[]; /** Motif de surlignage des termes positifs, ou null. */ highlight: RegExp | null }
 
 /** Mots-clés toujours reconnus, en plus des champs présents dans le fichier. */
-const BUILTIN = new Set(['level', 'lvl', 'source', 'src', 'msg', 'message', 'file', 'line']);
+const BUILTIN = new Set(['level', 'lvl', 'source', 'src', 'msg', 'message', 'file', 'line', 'id']);
 const RANK: Record<LevelKey, number> = { none: 0, trace: 1, debug: 2, info: 3, warn: 4, error: 5, fatal: 6 };
 
 const TOKEN = /(-?)(?:([A-Za-z_@][\w.@-]*):(>=|<=|>|<|=)?)?(?:"((?:[^"\\]|\\.)*)"|(\S+))/g;
@@ -101,6 +101,10 @@ function matchTerm(t: Term, e: LogEntry, lang: Lang): boolean {
       return !!e.file && t.re.test(e.file);
     case 'line':
       return compare(e.n, t.op, Number(t.value));
+    case 'id':
+      // ID d'événement Windows : égalité stricte (id:4625 ne doit pas attraper 46250), ou comparaison
+      if (!e.win) return false;
+      return t.op === ':' || t.op === '=' ? e.win.id === t.value : compare(Number(e.win.id), t.op, Number(t.value));
     default: {
       const v = fieldValue(e, t.key);
       if (v === undefined || v === null) return false;

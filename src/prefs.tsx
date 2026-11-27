@@ -6,7 +6,8 @@ import { setFormatLang, setFormatTz, type Lang } from './lib/format';
 import { en, type Dict } from './i18n/en';
 import { fr } from './i18n/fr';
 
-export type Theme = 'dark' | 'light';
+/** `auto` suit le thème du système. */
+export type Theme = 'dark' | 'light' | 'auto';
 export type Density = 'compact' | 'comfortable' | 'spacious';
 export type TextSize = 's' | 'm' | 'l' | 'xl';
 export type LogFont = 'jetbrains' | 'system' | 'inter';
@@ -50,11 +51,21 @@ const FONT: Record<LogFont, string> = {
   inter: "'Inter Variable',Inter,system-ui,sans-serif",
 };
 
-interface Ctx { prefs: UiPrefs; set: (patch: Partial<UiPrefs>) => void; t: Dict }
+interface Ctx { prefs: UiPrefs; set: (patch: Partial<UiPrefs>) => void; t: Dict; /** Thème réellement affiché. */ dark: boolean }
 const PrefsContext = createContext<Ctx | null>(null);
 
 export function PrefsProvider({ children }: { children: ReactNode }) {
   const [prefs, setPrefs] = useState<UiPrefs>(load);
+  // Thème du système, suivi en direct pour le réglage « auto »
+  const [systemLight, setSystemLight] = useState(() => typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: light)').matches);
+  useEffect(() => {
+    if (typeof matchMedia !== 'function') return;
+    const mq = matchMedia('(prefers-color-scheme: light)');
+    const on = () => setSystemLight(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  const dark = prefs.theme === 'auto' ? !systemLight : prefs.theme === 'dark';
   // Les fonctions de formatage lisent la langue de façon synchrone
   setFormatLang(prefs.lang);
   setFormatTz(prefs.tz);
@@ -64,20 +75,21 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
     const root = document.documentElement;
     root.lang = prefs.lang;
     document.title = DICTS[prefs.lang].docTitle;
-    root.dataset.theme = prefs.theme;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', prefs.theme === 'light' ? '#F4F6F5' : '#0D1012');
+    root.dataset.theme = dark ? 'dark' : 'light';
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#0D1012' : '#F4F6F5');
     const size = SIZE[prefs.textSize];
     root.style.setProperty('--log-size', size + 'px');
     root.style.setProperty('--log-line', Math.round(size * 1.55) + 'px');
     root.style.setProperty('--row-pad', PAD[prefs.density] + 'px');
     root.style.setProperty('--log-font', FONT[prefs.font]);
-  }, [prefs]);
+  }, [prefs, dark]);
 
   const value = useMemo<Ctx>(() => ({
     prefs,
+    dark,
     set: (patch) => setPrefs((p) => ({ ...p, ...patch })),
     t: DICTS[prefs.lang],
-  }), [prefs]);
+  }), [prefs, dark]);
 
   return <PrefsContext.Provider value={value}>{children}</PrefsContext.Provider>;
 }

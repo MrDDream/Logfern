@@ -38,8 +38,7 @@ const LANGS: { code: Lang; label: string; name: string; Flag: () => React.JSX.El
 ];
 
 export function TopControls() {
-  const { prefs, set, t } = usePrefs();
-  const dark = prefs.theme === 'dark';
+  const { prefs, set, t, dark } = usePrefs();
   return (
     <>
       <div className="langs" role="group" aria-label={t.language}>

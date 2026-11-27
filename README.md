@@ -40,25 +40,27 @@ draws a timeline you can select, and explains the errors it recognises with conc
 ## Highlights
 
 - **Automatic format detection** — plain text with levels, JSON lines, logfmt, syslog, web access logs, container, database and Windows event logs, even mixed in one file.
-- **Windows event logs, natively** — open `.evtx` files directly (built-in binary decoder), or Event Viewer exports (CSV, TXT, XML) and PowerShell `Get-WinEvent | ConvertTo-Json`. Common events get readable, translated messages and a structured view (event ID, provider, log, computer, user, event data).
-- **Diagnosis** — nearly 60 built-in rules for Windows, Linux, containers and Kubernetes, web servers, applications and databases (crashing services, unexpected reboots, failed logons, OOM killer, full disks, SSH brute force, TLS certificates, 5xx errors, image pull failures, connection pools, deadlocks…). Each one explains what it means, lists what to check with ready-to-run commands, and offers search links. The **Diagnose** view summarises every issue found in the file, filters to its entries in one click and exports a Markdown report.
+- **Windows event logs, natively** — open `.evtx` files directly (built-in binary decoder), or Event Viewer exports (CSV, TXT, XML) and PowerShell `Get-WinEvent | ConvertTo-Json`. Common events get readable, translated messages and a structured view (event ID, provider, log, computer, user, event data); coded values are spelled out (logon types, status codes, well-known SIDs, privileges, access rights). **User sessions** pair each logon with its logoff.
+- **Diagnosis** — more than 60 built-in rules for Windows (services, logons, Active Directory, SQL Server, Hyper-V, Remote Desktop, scheduled tasks, BitLocker, DNS, DHCP, printing), Linux, containers and Kubernetes, web servers, applications and databases (crashing services, unexpected reboots, failed logons, OOM killer, full disks, SSH brute force, TLS certificates, 5xx errors, image pull failures, connection pools, deadlocks…). Each one explains what it means, lists what to check with ready-to-run commands, and offers search links. The **Diagnose** view summarises every issue found in the file, filters to its entries in one click and exports a Markdown report.
 - **Search that scales with you** — type words (all required), `"exact phrases"`, `-exclusions`, and field filters such as `level:>=warn`, `source:nginx` or `status:>=500`; or switch to a regular expression. Level chips, a source filter with suggestions, a time range dragged on the histogram, a **day and time-of-day filter** (one day or several, between two hours, before or after) and, for Windows logs, an **event ID filter** complete it.
 - **Several files at once** — open or drop multiple files (or a `.zip`); each one gets its own tab with its own filters. **All files** merges them into a single timeline to correlate, say, an application error with the system log.
 - **Incidents and novelties** — error bursts are detected and summarised (when, how many, which messages); pick a period to list the messages that appear in it for the first time, and spot rare warnings and errors.
 - **Follow an identifier** — click a request, session or logon ID to see its thread across lines, and across files in the merged view.
+- **Charts and comparisons** — plot a numeric field over time (average, 95th percentile, maximum…), compare a period with the one before it, or two files of the merged view.
 - **Statistics** — most frequent sources, messages, IPs, paths, HTTP statuses or event IDs among the filtered entries; click a value to filter on it.
-- **See what matters** — group messages that only differ by numbers, IDs or hex values; pin entries; show the gap since the previous line; jump to a time; view the lines around an entry.
+- **See what matters** — group messages that only differ by numbers, IDs or hex values; pin entries and attach notes (included in the report); show the gap since the previous line; jump to a time; view the lines around an entry.
 - **Comfortable to read** — dark and light themes, adjustable spacing, text size and log font, local time or UTC, details panel on the right or below, resizable columns, custom highlights, saved filters, indented JSON and SQL, stack traces with library frames folded. Works on a phone, and passes an automated accessibility check in both themes.
 - **Export** — the filtered entries as text, CSV or JSON, and the diagnosis as a Markdown report.
 - **Big files** — up to 250,000 entries. Parsing runs in a background worker and the list scrolls continuously, so the page stays responsive.
-- **Works offline** — installable; once loaded, it runs without a connection. Installed, it can be chosen in “Open with” for log files, and Chrome and Edge list recent files with their last filters (kept on your device).
+- **Works offline** — installable; once loaded, it runs without a connection. Installed, it can be chosen in “Open with” for log files. In Chrome and Edge it also lists recent files with their last filters (kept on your device), opens a whole folder, and follows a file live as it grows.
 - **Private by design** — no server, no account, no tracking, fonts bundled locally. A Content Security Policy (`connect-src 'none'`) makes the browser itself refuse any network request from the page. Search links open only when you click them, with personal data (IPs, e-mails, IDs, user paths) stripped from the query.
 
 ## Supported formats
 
 | Family | Details |
 | --- | --- |
-| Text | `date level [thread] logger - message`, with Java/Python stack traces attached to their entry |
+| Text | `date level [thread] logger - message`, with Java/Python stack traces attached to their entry; or your own format, described once with a regular expression |
+| Tables | CSV and TSV with a header row: every column becomes a searchable field |
 | JSON lines | pino / bunyan (numeric levels), Caddy and Traefik access logs, Docker `json-file`, `journalctl -o json`, AWS CloudTrail |
 | logfmt | `time=… level=… msg=…` |
 | Syslog | RFC 3164, RFC 5424, `journalctl -o short-iso`, HAProxy |
@@ -79,6 +81,7 @@ draws a timeline you can select, and explains the errors it recognises with conc
 | `level:error` · `level:>=warn` | a level, or that level and above |
 | `source:nginx` · `-source:cron` | filter or exclude a source |
 | `status:>=500` · `method:POST` | any field of the file (`:` contains, `:=` equals, `>` `>=` `<` `<=` compare) |
+| `id:4625` · `-id:4624` | a Windows event ID |
 | `file:app.log` | one file, in the merged view |
 
 ## Screenshots
@@ -98,6 +101,7 @@ Regenerate them with `npm run screenshots` (they are also produced by each CI ru
 | `c` | Show the context of the selected entry |
 | `b` | Pin or unpin the selected entry |
 | `Esc` | Close the suggestions, the panel, then clear the search |
+| `?` | Help, shortcuts and the guided tour |
 | `←` `→` on a tab | Switch file; `Delete` closes it |
 
 ## Run it locally
@@ -133,6 +137,10 @@ src/
     load.ts         file / text → displayable data, with progress
     loadWorker.ts   the same, in a Web Worker (driven by loadClient.ts)
     incidents.ts    error bursts, new and rare messages, identifiers to follow
+    series.ts       field chart data, period and file comparison
+    sessions.ts     Windows logon sessions
+    csv.ts          CSV / TSV tables
+    customFormat.ts user-defined line format
     suggest.ts      search suggestions
     pretty.ts       JSON / XML / SQL formatting, stack-trace folding
     export.ts       CSV and JSON export

@@ -48,7 +48,7 @@ export function SavedPanel({ current, canSave, onApply }: Props) {
               <div key={f.name} className="saved-row">
                 <button type="button" className="fv" onClick={() => { onApply(f); setOpen(false); }} title={S.apply(f.name)}>
                   <b>{f.name}</b>
-                  <span className="mono muted">{[f.query, f.source && 'source: ' + f.source].filter(Boolean).join(' · ') || '—'}</span>
+                  <span className="mono muted">{[f.query, f.source && 'source: ' + f.source, f.eventIds?.length && 'ID ' + f.eventIds.join(', '), f.when && [f.when.dayFrom, f.when.dayTo].filter(Boolean).join(' → '), f.when && (f.when.timeFrom || f.when.timeTo) && (f.when.timeFrom || '…') + ' → ' + (f.when.timeTo || '…')].filter(Boolean).join(' · ') || '—'}</span>
                 </button>
                 <button type="button" className="fv-x" onClick={() => savedActions.removeFilter(f.name)} aria-label={S.remove(f.name)} title={S.remove(f.name)}><IconClose size={14} /></button>
               </div>

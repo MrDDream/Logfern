@@ -51,6 +51,18 @@ describe('recherche avancée', () => {
   });
 });
 
+describe('raccourci id: pour les événements Windows', () => {
+  it('filtre ou exclut un ID d’événement, à l’égalité stricte', () => {
+    const win = (id: string, n: number): typeof E[number] => ({ ...E[0], id: n, n: n + 1, format: 'windows', win: { id, provider: 'Microsoft-Windows-Security-Auditing', data: {}, system: { EventID: id } } });
+    const W = [win('4625', 0), win('4624', 1), win('46250', 2), E[1]];
+    const k = collectKeys(W);
+    const run = (q: string) => W.filter((e) => matchQuery(parseQuery(q, k), e, 'en')).map((e) => e.id);
+    expect(run('id:4625')).toEqual([0]);
+    expect(run('-id:4624')).toEqual([0, 2, 1]);
+    expect(run('id:>=4625')).toEqual([0, 2]);
+  });
+});
+
 describe('statistiques et rapport', () => {
   it('classe les valeurs les plus fréquentes et fournit le terme qui les isole', () => {
     const facets = computeStats(E, keys);
@@ -66,11 +78,12 @@ describe('statistiques et rapport', () => {
   it('produit un rapport Markdown des problèmes', () => {
     const res = parseAll(makeSample('syslog', 'en').text);
     const data = toLoadedData(res, 'sys.log', 1000, null, null);
-    const md = buildReport(data, diagnoseAll(res.entries), [], 'en', en);
+    const md = buildReport(data, diagnoseAll(res.entries), [], [{ entry: res.entries[3], note: 'Début de la panne\nselon le support' }], 'en', en);
     expect(md).toMatch(/^# logfern report — sys\.log/);
     expect(md).toMatch(/### 1\. /);
     expect(md).toContain('SSH login attempts failing');
     expect(md).toContain('What to check');
+    expect(md).toMatch(/## Pinned entries \(1\)\n\n- \*\*Line 4 — .*\n  - Début de la panne selon le support/);
   });
 });
 

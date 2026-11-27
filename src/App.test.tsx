@@ -390,6 +390,85 @@ describe('App', () => {
     expect(rows(c)).toHaveLength(2);
   });
 
+  it('aide, visite guidée, note d’épingle, sessions Windows et thème système', async () => {
+    const { container } = renderApp();
+    const ev = (id: number, time: string, data: Record<string, string>) =>
+      '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>' + id + '</EventID><Level>0</Level><TimeCreated SystemTime="' + time + '"/></System><EventData>'
+      + Object.entries(data).map(([k, v]) => '<Data Name="' + k + '">' + v + '</Data>').join('') + '</EventData></Event>';
+    const xml = '<Events>' + [
+      ev(4624, '2026-11-27T09:00:00Z', { TargetUserName: 'alice', TargetDomainName: 'CORP', TargetLogonId: '0x1a2b3c', LogonType: '10', IpAddress: '192.0.2.44', SubjectUserSid: 'S-1-5-18' }),
+      ev(4624, '2026-11-27T09:01:00Z', { TargetUserName: 'SRV01$', TargetDomainName: 'CORP', TargetLogonId: '0x4d5e6f', LogonType: '3', IpAddress: '-' }),
+      ev(4634, '2026-11-27T09:30:00Z', { TargetUserName: 'alice', TargetLogonId: '0x1a2b3c' }),
+    ].join('') + '</Events>';
+    fireEvent.change(container.querySelector('input[type=file]') as HTMLInputElement, { target: { files: [new File([xml], 'sec.xml')] } });
+    await waitFor(() => expect(rows(container)).toHaveLength(3));
+
+    // Invitation à la visite, puis visite pas à pas
+    fireEvent.click(screen.getByRole('button', { name: 'Start the tour' }));
+    expect(screen.getByRole('dialog').textContent).toContain('Step 1 of 6');
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(screen.getByRole('dialog').textContent).toContain('Step 2 of 6');
+    fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
+    expect(screen.queryByText(/New here\?/)).toBeNull();
+    expect(localStorage.getItem('logfern.tour')).toBe('done');
+
+    // Aide avec la touche « ? »
+    fireEvent.keyDown(window, { key: '?' });
+    expect(screen.getByRole('dialog', { name: 'Help' }).textContent).toContain('pin or unpin the selected entry');
+    fireEvent.click(screen.getByRole('button', { name: 'Close help' }));
+
+    // Détail : SID traduit, puis épingle avec une note visible dans la liste
+    fireEvent.click(rows(container)[0]);
+    expect(container.querySelector('.side')!.textContent).toContain('S-1-5-18 — SYSTEM');
+    fireEvent.keyDown(window, { key: 'b' });
+    fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'Première connexion RDP' } });
+    expect(rows(container)[0].querySelector('.pin-note')!.textContent).toBe('Première connexion RDP');
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    // Sessions : alice (30 min) est listée, le compte d'ordinateur est masqué par défaut
+    fireEvent.click(screen.getByRole('button', { name: 'Statistics' }));
+    const sessions = screen.getByRole('region', { name: 'User sessions' });
+    expect(Array.from(sessions.querySelectorAll('.session')).map((x) => x.textContent)).toEqual([expect.stringMatching(/CORP\\alice.*Remote Desktop · from 192\.0\.2\.44.*30 min/)]);
+    fireEvent.click(screen.getByLabelText('Also show services, computer and system accounts'));
+    expect(sessions.querySelectorAll('.session')).toHaveLength(2);
+    fireEvent.click(sessions.querySelectorAll('.session')[1]);
+    await waitFor(() => expect(rows(container)).toHaveLength(2)); // suivi de la session d'alice : ouverture et fermeture
+    expect(screen.getByText(/Following 0x1a2b3c/)).toBeTruthy();
+
+    // Thème « System » : suit le réglage du système (clair ici)
+    window.matchMedia = ((q: string) => ({ matches: q.includes('light'), media: q, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+    fireEvent.click(screen.getByRole('button', { name: 'Display settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'System' }));
+    expect(screen.getByText(/^logfern v\d/)).toBeTruthy();
+  });
+
+  it('applique un format personnalisé, puis le réutilise sur un fichier semblable', async () => {
+    const { container } = renderApp();
+    const text = 'api-1 | 2026-11-27 10:00:00 | ERROR | disk full\napi-2 | 2026-11-27 10:00:05 | INFO | ok';
+    fireEvent.change(container.querySelector('input[type=file]') as HTMLInputElement, { target: { files: [new File([text], 'pipes.log')] } });
+    await waitFor(() => expect(rows(container)).toHaveLength(2));
+    expect(rows(container)[0].querySelector('.c-s')!.textContent).toBe('');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Display settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Custom line format…' }));
+    const dialog = screen.getByRole('dialog', { name: 'Custom line format' });
+    fireEvent.click(screen.getByRole('button', { name: 'source | date | LEVEL | message' }));
+    expect(dialog.textContent).toContain('100% of the lines match');
+    fireEvent.change(screen.getByLabelText('Name, to reuse it on similar files'), { target: { value: 'pipes' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save and apply' }));
+    await waitFor(() => expect(rows(container)[0].querySelector('.c-s')!.textContent).toBe('api-1'));
+    expect(rows(container)[0].classList.contains('r-error')).toBe(true);
+    expect(rows(container)[0].querySelector('.c-m')!.textContent).toContain('disk full');
+
+    // Un autre fichier au même format est lu d'office avec le format enregistré
+    fireEvent.change(container.querySelector('input[type=file]') as HTMLInputElement, { target: { files: [new File(['web | 2026-11-28 08:00:00 | WARN | slow\nweb | 2026-11-28 08:00:01 | INFO | fine'], 'pipes-2.log')] } });
+    await waitFor(() => expect(screen.getAllByRole('tab')).toHaveLength(3));
+    const visible = rows(container).filter((r) => !r.closest('.tabpane[hidden]'));
+    expect(visible.map((r) => r.querySelector('.c-s')!.textContent)).toEqual(['web', 'web']);
+    expect(visible[0].classList.contains('r-warn')).toBe(true);
+    expect(screen.getByText(/Lines read with your saved format “pipes”/)).toBeTruthy();
+  });
+
   it('lit l’exemple Windows et le texte collé', async () => {
     const { container } = renderApp();
     fireEvent.click(screen.getByRole('button', { name: /Windows log/ }));

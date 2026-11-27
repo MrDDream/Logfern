@@ -1,10 +1,10 @@
 // Menu « Affichage » : espacement, taille du texte, police des logs, fuseau horaire et colonnes.
 
-import { DEFAULT_DISPLAY, usePrefs, type Density, type LogFont, type TextSize, type UiPrefs } from '../prefs';
+import { DEFAULT_DISPLAY, usePrefs, type Density, type LogFont, type TextSize, type Theme, type UiPrefs } from '../prefs';
 import { IconSliders } from './Icons';
 import { usePopover } from './usePopover';
 
-export function DisplaySettings() {
+export function DisplaySettings({ onCustomFormat }: { onCustomFormat?: () => void }) {
   const { prefs, set, t } = usePrefs();
   const { open, setOpen, ref } = usePopover<HTMLDivElement>();
 
@@ -33,6 +33,7 @@ export function DisplaySettings() {
       </button>
       {open && (
         <div className="popover" role="dialog" aria-label={s.title}>
+          {group<Theme>(s.theme, s.themes, prefs.theme, (v) => set({ theme: v }))}
           {group<Density>(s.density, s.densities, prefs.density, (v) => set({ density: v }))}
           {group<TextSize>(s.textSize, s.sizes, prefs.textSize, (v) => set({ textSize: v }))}
           {group<LogFont>(s.font, s.fonts, prefs.font, (v) => set({ font: v }))}
@@ -40,7 +41,11 @@ export function DisplaySettings() {
           {group<UiPrefs['detailPos']>(s.detailPos, s.positions, prefs.detailPos, (v) => set({ detailPos: v }))}
           {check(s.lineNumbers, 'lineNumbers')}
           {check(s.delta, 'delta')}
-          <button type="button" className="btn btn-ghost btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => set(DEFAULT_DISPLAY)}>{s.reset}</button>
+          {onCustomFormat && <button type="button" className="btn btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => { setOpen(false); onCustomFormat(); }}>{t.format.button}</button>}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => set(DEFAULT_DISPLAY)}>{s.reset}</button>
+            <span className="muted mono" style={{ marginLeft: 'auto', fontSize: 11.5 }} title={s.version}>logfern {__APP_VERSION__}</span>
+          </div>
         </div>
       )}
     </div>

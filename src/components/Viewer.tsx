@@ -29,6 +29,11 @@ import { winEventLabel } from '../lib/winEvents';
 import { computeStats } from '../lib/stats';
 import { buildReport } from '../lib/report';
 import { findIncidents, newInPeriod, rareMessages } from '../lib/incidents';
+import { buildSessions } from '../lib/sessions';
+import { compareFiles, comparePeriods } from '../lib/series';
+import { FieldChart } from './FieldChart';
+import { FormatDialog } from './FormatDialog';
+import { applyFormat } from '../lib/customFormat';
 import { StatsPanel } from './Stats';
 import { ALL_LEVELS, computeView, HIST_N } from '../lib/view';
 import { LEVELS, LV_SHORT, PAGE, type LevelKey } from '../lib/types';
@@ -46,6 +51,11 @@ interface Props {
   initial?: ViewerState;
   /** Appelé quand les filtres changent, pour les mémoriser avec le fichier. */
   onState?: (s: ViewerState) => void;
+  /** Suivi en direct : état et bascule (absents si le fichier ne peut pas être relu). */
+  live?: boolean;
+  onToggleLive?: () => void;
+  /** Remplace les données de l'onglet (format personnalisé). */
+  onReplaceData: (d: LoadedData) => void;
 }
 
 // ---------- Préférences mémorisées propres au lecteur ----------
@@ -93,7 +103,7 @@ function download(name: string, body: string, type: string) {
 
 interface Pill { key: string; label: string; value: string; aria: string; clear: () => void }
 
-export function Viewer({ data, issues: issuesJob, active, actionsEl, initial, onState }: Props) {
+export function Viewer({ data, issues: issuesJob, active, actionsEl, initial, onState, live, onToggleLive, onReplaceData }: Props) {
   const { prefs: ui, t } = usePrefs();
   const L = ui.lang;
   const V = t.viewer;
@@ -111,7 +121,7 @@ export function Viewer({ data, issues: issuesJob, active, actionsEl, initial, on
   const [range, setRange] = useState<{ t: [number, number]; idx: [number, number] } | null>(null);
   const [drag, setDrag] = useState<{ a: number; b: number } | null>(null);
   // Zoom de l'histogramme : la période zoomée sert aussi de filtre
-  const [zoom, setZoom] = useState<[number, number] | null>(null);
+  const [zoom, setZoom] = useState<[number, number] | null>(initial?.period ?? null);
   const [histOpen, setHistOpen] = useState(prefs.hist !== false);
   const hMin = zoom ? zoom[0] : data.tMin;
   const hMax = zoom ? zoom[1] : data.tMax;
@@ -136,12 +146,14 @@ export function Viewer({ data, issues: issuesJob, active, actionsEl, initial, on
   const [sideHeight, setSideHeight] = useState(() => Math.min(prefs.sideH ?? 340, Math.round(window.innerHeight * 0.7)));
   const [srcW, setSrcW] = useState(prefs.srcW ?? 210);
   const [resizing, setResizing] = useState(false);
-  const [pins, setPins] = useState<ReadonlySet<number>>(() => new Set());
+  // Lignes épinglées, chacune avec une note facultative
+  const [notes, setNotes] = useState<ReadonlyMap<number, string>>(() => new Map(initial?.pins));
+  const pins = useMemo<ReadonlySet<number>>(() => new Set(notes.keys()), [notes]);
   const [onlyPins, setOnlyPins] = useState(false);
   // Identifiant suivi de ligne en ligne (requête, session, LogonId…)
   const [follow, setFollow] = useState<string | null>(null);
   // Filtre par ID d'événement (journaux Windows) : ID présents, les plus fréquents d'abord
-  const [eventIds, setEventIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [eventIds, setEventIds] = useState<ReadonlySet<string>>(() => new Set(initial?.eventIds));
   const eventOptions = useMemo<EventIdOption[]>(() => {
     if (!data.fmt.windows) return [];
     const m = new Map<string, { count: number; provider: string }>();
@@ -154,12 +166,13 @@ export function Viewer({ data, issues: issuesJob, active, actionsEl, initial, on
       .map(([id, x]) => ({ id, count: x.count, label: winEventLabel(id, x.provider, L) }));
   }, [E, data.fmt.windows, L]);
   // Filtre par jours et par heures du jour (valeurs telles que saisies)
-  const [whenInput, setWhenInput] = useState<WhenInput>(NO_WHEN);
+  const [whenInput, setWhenInput] = useState<WhenInput>(initial?.when ?? NO_WHEN);
   const when = useMemo(() => {
     const w = { dayFrom: parseDay(whenInput.dayFrom), dayTo: parseDay(whenInput.dayTo), timeFrom: parseClock(whenInput.timeFrom), timeTo: parseClock(whenInput.timeTo) };
     return w.dayFrom === null && w.dayTo === null && w.timeFrom === null && w.timeTo === null ? null : w;
   }, [whenInput]);
   const help = usePopover<HTMLDivElement>();
+  const [formatOpen, setFormatOpen] = useState(false);
   const exportMenu = usePopover<HTMLDivElement>();
   const saved = useSaved();
   // Suggestions de la zone de recherche
@@ -176,6 +189,8 @@ export function Viewer({ data, issues: issuesJob, active, actionsEl, initial, on
   const uid = useId();
   const toastTimer = useRef<number | undefined>(undefined);
   const pendingScroll = useRef<number | null>(null);
+  const scrollTries = useRef(0);
+  const [, setScrollRetry] = useState(0);
 
   const say = (msg: string) => {
     clearTimeout(toastTimer.current);
@@ -197,9 +212,9 @@ export function Viewer({ data, issues: issuesJob, active, actionsEl, initial, on
   onStateRef.current = onState;
   useEffect(() => {
     if (!onStateRef.current) return;
-    const id = setTimeout(() => onStateRef.current?.({ query, regex, source, levels }), 600);
+    const id = setTimeout(() => onStateRef.current?.({ query, regex, source, levels, when: whenInput, eventIds: [...eventIds], period: range ? range.t : zoom, pins: [...notes.entries()] }), 600);
     return () => clearTimeout(id);
-  }, [query, regex, source, levels]);
+  }, [query, regex, source, levels, whenInput, eventIds, range, zoom, notes]);
 
   // Recherche différée pendant la frappe
   useEffect(() => {
@@ -253,12 +268,15 @@ export function Viewer({ data, issues: issuesJob, active, actionsEl, initial, on
     setSearch((base ? base + ' ' : '') + term, false);
   };
   const togglePin = (id: number) => {
-    const next = new Set(pins);
-    if (next.has(id)) next.delete(id); else next.add(id);
-    setPins(next);
+    const next = new Map(notes);
+    if (next.has(id)) next.delete(id); else next.set(id, '');
+    setNotes(next);
     if (!next.size) setOnlyPins(false);
     say(next.has(id) ? V.toast.pinned : V.toast.unpinned);
   };
+  const setNote = (id: number, text: string) => { const next = new Map(notes); next.set(id, text); setNotes(next); };
+  /** Lignes épinglées dans l'ordre du fichier, avec leur note (pour le rapport). */
+  const pinned = () => [...notes.entries()].sort((x, y) => x[0] - y[0]).map(([id, note]) => ({ entry: E[id], note }));
   const changeLevels = (lv: Record<LevelKey, boolean>) => { setLevels(lv); resetPage(); setContextId(null); };
   const resetFilters = () => {
     setQueryInput(''); setQuery(''); setSource(''); setRange(null); setZoom(null); setLevels(ALL_LEVELS()); setIssueId(null); setOnlyPins(false); setFollow(null); setWhenInput(NO_WHEN); setEventIds(new Set()); resetPage(); setContextId(null);
@@ -366,7 +384,7 @@ export function Viewer({ data, issues: issuesJob, active, actionsEl, initial, on
   const full = ctxList ?? view.rows;
   // Défilement continu quand les lignes ont toutes la même hauteur ; avec le retour à la ligne
   // (hauteurs variables) ou sans mise en page mesurable, on garde la pagination.
-  const virt = useVirtual(listEl, full.length, !wrap, [ui.density, ui.textSize, ui.font].join('|'));
+  const virt = useVirtual(listEl, full.length, wrap, [ui.density, ui.textSize, ui.font, ui.delta, ui.lineNumbers, srcW].join('|'), full);
   let list = full;
   let remaining = 0;
   if (!virt.active && !ctx) { remaining = full.length - limit; list = full.slice(0, limit); }
@@ -400,6 +418,15 @@ export function Viewer({ data, issues: issuesJob, active, actionsEl, initial, on
     setShowDiag(false);
   };
 
+  // Suivi en direct : quand le fichier est relu, aller aux lignes les plus récentes
+  const prevEntries = useRef(E);
+  useEffect(() => {
+    if (prevEntries.current === E) return;
+    prevEntries.current = E;
+    if (live && full.length && !ctx) pendingScroll.current = (newest ? full[0] : full[full.length - 1]).id;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [E]);
+
   // Nouveaux résultats : retour en haut de la liste
   useEffect(() => { if (listEl.current) listEl.current.scrollTop = 0; }, [full]);
 
@@ -413,8 +440,14 @@ export function Viewer({ data, issues: issuesJob, active, actionsEl, initial, on
       virt.reveal(idx);
     }
     const el = listEl.current?.querySelector<HTMLElement>('[data-row="' + id + '"]');
-    // En défilement virtuel, la ligne peut n'être montée qu'au rendu suivant : on réessaie alors
-    if (!el && virt.active) return;
+    // En défilement virtuel, la ligne peut n'être montée qu'au rendu suivant : on réessaie alors.
+    // En hauteurs variables, sa position n'est exacte qu'une fois les lignes voisines mesurées : quelques essais.
+    if (virt.active && scrollTries.current < 6) {
+      const box = listEl.current!.getBoundingClientRect();
+      const r = el?.getBoundingClientRect();
+      if (!r || r.top < box.top || r.bottom > box.bottom) { scrollTries.current++; if (!el) return; setScrollRetry((n) => n + 1); return; }
+    }
+    scrollTries.current = 0;
     pendingScroll.current = null;
     if (el) { if (!virt.active) el.scrollIntoView({ block: 'nearest' }); el.focus({ preventScroll: true }); }
   });
@@ -489,6 +522,10 @@ export function Viewer({ data, issues: issuesJob, active, actionsEl, initial, on
   const facets = useMemo(() => (showStats ? computeStats(view.filtered, keys) : []), [showStats, view.filtered, keys]);
   const fresh = useMemo(() => (showStats && period ? newInPeriod(E, period[0], period[1]) : null), [showStats, E, period]);
   const rare = useMemo(() => (showStats ? rareMessages(view.filtered) : []), [showStats, view.filtered]);
+  const sessions = useMemo(() => (showStats && data.fmt.windows ? buildSessions(E) : []), [showStats, E, data.fmt.windows]);
+  const periodCompare = useMemo(() => (showStats && period ? comparePeriods(E, period, data.tMin) : undefined), [showStats, E, period, data.tMin]);
+  const mergedFiles = useMemo(() => (showStats && data.merged ? [...new Set(E.map((e) => e.file || ''))].filter(Boolean) : []), [showStats, E, data.merged]);
+  const compareTwoFiles = useMemo(() => (a: string, b: string) => compareFiles(E, a, b), [E]);
   const incidents = useMemo(() => (showDiag ? findIncidents(E, data.tMin, data.tMax) : []), [showDiag, E, data.tMin, data.tMax]);
   const similar = (msg: string) => escapeRe(msg.slice(0, 120)).replace(/\d+/g, '\\d+');
 
@@ -497,6 +534,11 @@ export function Viewer({ data, issues: issuesJob, active, actionsEl, initial, on
       {/* Boutons propres à ce fichier, placés dans l'en-tête commun (rendu une seule fois par App) */}
       {active && actionsEl && createPortal(
         <>
+          {onToggleLive && (
+            <button className="btn toggle" type="button" aria-pressed={!!live} onClick={onToggleLive} title={V.liveTitle} aria-label={V.live}>
+              <span className={live ? 'live-dot on' : 'live-dot'} aria-hidden="true" /><span className="wide">{V.live}</span>
+            </button>
+          )}
           <button className="btn toggle" type="button" aria-pressed={showStats} onClick={() => setPanel(showStats ? null : 'stats')} title={t.stats.buttonTitle} aria-label={t.stats.button}>
             <IconChart /><span className="wide">{t.stats.button}</span>
           </button>
@@ -512,7 +554,7 @@ export function Viewer({ data, issues: issuesJob, active, actionsEl, initial, on
         {data.notice && <div role="status" className="panel notice">{noticeText(data.notice, t)}</div>}
 
         <div className="toolbar">
-          <div className="searchbox" style={{ flex: '1 1 240px', minWidth: 0 }}>
+          <div className="searchbox" style={{ flex: '1 1 300px', minWidth: 0 }}>
             <IconSearch size={18} />
             <label className="sr" htmlFor={uid + 'q'}>{V.searchLabel}</label>
             <input id={uid + 'q'} ref={searchEl} className="bare mono" type="text" autoComplete="off" spellCheck={false}
@@ -598,28 +640,29 @@ export function Viewer({ data, issues: issuesJob, active, actionsEl, initial, on
               <IconWrap /><span className="wide">{V.wrap}</span>
             </button>
           </div>
-          <div className="seg" role="group" aria-label={V.output}>
-            <button className="sbtn" type="button" onClick={() => copy(view.filtered.map((e) => e.raw).join('\n'), V.toast.copied(fmtNum(view.filtered.length), view.filtered.length))} aria-label={V.copy} title={V.copyTitle}>
-              <IconCopy /><span className="wide">{V.copy}</span>
+          {/* Copier et exporter partagent un seul bouton, pour laisser de la place à la recherche */}
+          <div className="popover-wrap" ref={exportMenu.ref}>
+            <button className="btn" type="button" aria-expanded={exportMenu.open} aria-haspopup="menu" onClick={() => exportMenu.setOpen(!exportMenu.open)} aria-label={V.export} title={V.exportTitle} style={{ minHeight: 42 }}>
+              <IconDownload /><span className="wide">{V.export}</span>
             </button>
-            <div className="popover-wrap" ref={exportMenu.ref} style={{ display: 'flex' }}>
-              <button className="sbtn" type="button" aria-expanded={exportMenu.open} aria-haspopup="menu" onClick={() => exportMenu.setOpen(!exportMenu.open)} aria-label={V.export} title={V.exportTitle}>
-                <IconDownload /><span className="wide">{V.export}</span>
-              </button>
-              {exportMenu.open && (
-                <div className="popover menu" role="menu" aria-label={V.exportMenu}>
-                  <button type="button" role="menuitem" className="opt" onClick={() => exportFiltered('text')}>{V.exportText}</button>
-                  <button type="button" role="menuitem" className="opt" onClick={() => exportFiltered('csv')}>{V.exportCsv}</button>
-                  <button type="button" role="menuitem" className="opt" onClick={() => exportFiltered('json')}>{V.exportJson}</button>
-                </div>
-              )}
-            </div>
+            {exportMenu.open && (
+              <div className="popover menu" role="menu" aria-label={V.exportMenu}>
+                <button type="button" role="menuitem" className="opt" onClick={() => { exportMenu.setOpen(false); copy(view.filtered.map((e) => e.raw).join('\n'), V.toast.copied(fmtNum(view.filtered.length), view.filtered.length)); }}><IconCopy size={15} /> {V.exportCopy}</button>
+                <button type="button" role="menuitem" className="opt" onClick={() => exportFiltered('text')}>{V.exportText}</button>
+                <button type="button" role="menuitem" className="opt" onClick={() => exportFiltered('csv')}>{V.exportCsv}</button>
+                <button type="button" role="menuitem" className="opt" onClick={() => exportFiltered('json')}>{V.exportJson}</button>
+              </div>
+            )}
           </div>
           <SavedPanel
-            current={{ query: queryInput, regex, source, levels }}
-            canSave={!!queryInput.trim() || !!source || !allLevels}
-            onApply={(f) => { setSearch(f.query, f.regex); setSource(f.source); setLevels({ ...ALL_LEVELS(), ...f.levels }); say(t.saved.applied(f.name)); }} />
-          <DisplaySettings />
+            current={{ query: queryInput, regex, source, levels, when: whenInput, eventIds: [...eventIds] }}
+            canSave={!!queryInput.trim() || !!source || !allLevels || !!when || eventIds.size > 0}
+            onApply={(f) => {
+              setSearch(f.query, f.regex); setSource(f.source); setLevels({ ...ALL_LEVELS(), ...f.levels });
+              setWhenInput(f.when ?? NO_WHEN); setEventIds(new Set(f.eventIds));
+              say(t.saved.applied(f.name));
+            }} />
+          <DisplaySettings onCustomFormat={data.merged ? undefined : () => setFormatOpen(true)} />
         </div>
 
         {view.slow && <span role="alert" className="alert" style={{ fontSize: 13, flex: 'none' }}>{V.regexSlow}</span>}
@@ -702,7 +745,7 @@ export function Viewer({ data, issues: issuesJob, active, actionsEl, initial, on
               <div className="row head" aria-hidden="true">
                 {ui.lineNumbers && <span className="c-n">{V.cols.n}</span>}<span>{V.cols.time}</span>{ui.delta && <span className="c-d">{V.cols.delta}</span>}<span>{V.cols.level}</span>{data.merged && <span className="c-f">{V.cols.file}</span>}<span className="c-s col-head">{V.cols.source}<span className="col-resize" title={V.resizeColumn} onPointerDown={startColResize} /></span><span>{V.cols.message}</span>
               </div>
-              {virt.active && <div aria-hidden="true" style={{ height: virt.start * virt.rowH }} />}
+              {virt.active && <div aria-hidden="true" style={{ height: virt.before }} />}
               {windowed.map((e, k) => {
                 let msg = displayMsg(e, L);
                 if (msg.length > 1500) msg = msg.slice(0, 1500) + '…';
@@ -713,7 +756,7 @@ export function Viewer({ data, issues: issuesJob, active, actionsEl, initial, on
                 let cls = 'row r-' + e.lv + ((offset + k) % 2 ? '' : ' alt') + (mark ? ' hl hl-' + mark.color : '') + (selectedId === e.id ? ' sel' : '');
                 if (ctx) { if (e.id === ctx.id) cls += ' ctx-target'; else if (!filteredSet?.has(e.id)) cls += ' dim'; }
                 return (
-                  <button key={e.id} type="button" data-row={e.id} className={cls}
+                  <button key={e.id} type="button" data-row={e.id} data-idx={offset + k} className={cls}
                     onClick={() => { setSelectedId(selectedId === e.id ? null : e.id); setShowDiag(false); }}
                     title={e.time !== null ? fmtFull(e.time, e.timeOnly) : V.noTime}>
                     {ui.lineNumbers && <span className="c-n">{e.n}</span>}
@@ -728,7 +771,7 @@ export function Viewer({ data, issues: issuesJob, active, actionsEl, initial, on
                     {data.merged && <span className="c-f" title={e.file}>{e.file}</span>}
                     <span className="c-s">{e.source || ''}</span>
                     <span className="c-m">
-                      {pins.has(e.id) && <span className="pin-mark" aria-hidden="true" title={V.pinned}><IconPin size={13} /></span>}
+                      {pins.has(e.id) && <span className="pin-mark" aria-hidden="true" title={notes.get(e.id) || V.pinned}><IconPin size={13} />{notes.get(e.id) ? <span className="pin-note">{notes.get(e.id)}</span> : null}</span>}
                       {rule && <span className="diag-mark" aria-hidden="true" style={{ color: SEV_COLOR[rule.severity] }} title={rule.title[L]}><IconStethoscope size={13} /></span>}
                       {gi && gi.count > 1 && <span className="gcount">×{fmtNum(gi.count)}</span>}
                       {highlight(msg, hl).map((sg, i) => (sg.hit ? <span key={i} className="hit">{sg.t}</span> : <span key={i}>{sg.t}</span>))}
@@ -737,7 +780,7 @@ export function Viewer({ data, issues: issuesJob, active, actionsEl, initial, on
                   </button>
                 );
               })}
-              {virt.active && <div aria-hidden="true" style={{ height: (list.length - virt.end) * virt.rowH }} />}
+              {virt.active && <div aria-hidden="true" style={{ height: virt.after }} />}
               {list.length === 0 && (
                 <div className="empty-list">
                   <IconSearchEmpty size={36} stroke="var(--faint)" width={1.6} />
@@ -773,13 +816,16 @@ export function Viewer({ data, issues: issuesJob, active, actionsEl, initial, on
               <aside className="panel side" style={below ? { height: sideHeight } : { width: sideWidth }} aria-label={showDiag ? t.diag.overviewTitle : showStats ? t.stats.title : t.detail.aria}>
                 {showDiag
                   ? <DiagnosticPanel issues={issues} activeId={issueId} onShow={showIssue} onClose={() => setShowDiag(false)}
-                    onCopyReport={() => copy(buildReport(data, issues ?? [], incidents, L, t), t.report.copied)}
-                    onDownloadReport={() => download(data.fileName.replace(/\.[^./]+$/, '') + t.report.suffix + '.md', buildReport(data, issues ?? [], incidents, L, t), 'text/markdown')}
+                    onCopyReport={() => copy(buildReport(data, issues ?? [], incidents, pinned(), L, t), t.report.copied)}
+                    onDownloadReport={() => download(data.fileName.replace(/\.[^./]+$/, '') + t.report.suffix + '.md', buildReport(data, issues ?? [], incidents, pinned(), L, t), 'text/markdown')}
                     incidents={incidents}
                     onShowPeriod={(inc) => { setZoom([inc.start - 1000, inc.end + 1000]); setRange(null); resetPage(); setContextId(null); setSelectedId(null); setPanel(null); }} />
                   : showStats
                     ? <StatsPanel facets={facets} total={view.filtered.length} onClose={() => setPanel(null)}
-                      fresh={fresh} rare={rare}
+                      fresh={fresh} rare={rare} sessions={sessions}
+                      chart={<FieldChart entries={view.filtered} keys={keys} tMin={period ? period[0] : hMin} tMax={period ? period[1] : hMax} />}
+                      periods={periodCompare} files={mergedFiles} compareFiles={compareTwoFiles}
+                      onFollowSession={(x) => { setFollow(x.logonId); resetPage(); setContextId(null); setPanel(null); }}
                       onPickMessage={(e) => { setSearch(similar(e.msg), true); say(V.toast.similar); }}
                       onPick={(_f, r) => {
                         if (r.term) addTerm(r.term);
@@ -802,6 +848,8 @@ export function Viewer({ data, issues: issuesJob, active, actionsEl, initial, on
                       onExcludeValue={(v) => { addTerm('-' + quote(v)); say(V.toast.excluded(v.length > 60 ? v.slice(0, 60) + '…' : v)); }}
                       onExcludeSource={() => { addTerm('-source:' + quote(sel.source || '')); setSelectedId(null); say(V.toast.excluded(sel.source || '')); }}
                       pinned={pins.has(sel.id)}
+                      note={notes.get(sel.id) ?? ''}
+                      onNote={(text) => setNote(sel.id, text)}
                       onPin={() => togglePin(sel.id)}
                       onFollow={(id) => { setFollow(id); resetPage(); setContextId(null); }}
                       onEventId={(id) => { setEventIds(new Set([id])); resetPage(); setContextId(null); say(V.toast.eventId(id)); }}
@@ -813,6 +861,16 @@ export function Viewer({ data, issues: issuesJob, active, actionsEl, initial, on
         </div>
       </div>
 
+      {formatOpen && (
+        <FormatDialog entries={E} onClose={() => setFormatOpen(false)}
+          onApply={(re) => {
+            const next = applyFormat(data, re);
+            setFormatOpen(false);
+            resetFilters();
+            onReplaceData(next);
+            say(t.format.applied(fmtNum(next.entries.filter((e) => e.time !== null || e.level !== null).length)));
+          }} />
+      )}
       {toast && <div className="toast" role="status">{toast}</div>}
     </>
   );

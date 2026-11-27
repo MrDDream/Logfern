@@ -6,18 +6,26 @@ import { usePrefs } from './prefs';
 import { Brand } from './components/Brand';
 import { EmptyState } from './components/EmptyState';
 import { TopControls } from './components/TopControls';
+import { HelpDialog, Tour } from './components/Help';
+import { IconHelp } from './components/Icons';
 import { IconDownload } from './components/Icons';
 import { Viewer } from './components/Viewer';
 import { MERGED_TAB, Tabs, type Tab } from './components/Tabs';
 import { mergeData, mergeIssues } from './lib/merge';
 import { unzip } from './lib/zip';
-import { addRecent, canPick, clearRecent, droppedHandles, fileKey, listRecent, pickFiles, readRecent, saveState, type RecentFile, type ViewerState } from './lib/recent';
+import { addRecent, canPick, canPickFolder, clearRecent, droppedHandles, fileKey, listRecent, pickFiles, pickFolder, readRecent, saveState, type RecentFile, type ViewerState } from './lib/recent';
+import { applyFormat, compileFormat, matchRate } from './lib/customFormat';
+import { diagnoseAll, type Issue } from './lib/diagnose';
+import { savedActions } from './saved';
+import type { LoadedData } from './lib/load';
 import { LoadError, type Progress, type ProgressStep } from './lib/load';
 import { openFile, openText as loadTextJob, type LoadResult } from './lib/loadClient';
 import { fmtSize } from './lib/format';
 import { makeSample, type SampleKind } from './lib/samples';
 import type { Dict } from './i18n/en';
 
+/** Taille maximale d'un fichier suivi en direct (il est relu en entier à chaque changement). */
+const LIVE_MAX = 100 * 1024 * 1024;
 /** Au-delà de cette taille, on demande confirmation avant d'ouvrir le fichier. */
 const BIG_FILE = 300 * 1024 * 1024;
 /** Au-delà de cette taille, une barre de progression accompagne le chargement. */
@@ -76,12 +84,89 @@ export default function App() {
   const extras = useRef(new WeakMap<File, { handle?: FileSystemFileHandle; state?: ViewerState }>());
   const refreshRecent = () => { listRecent().then(setRecent); };
   useEffect(refreshRecent, []);
+  // Aide (touche « ? ») et visite guidée, proposée une seule fois
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [touring, setTouring] = useState(false);
+  const [tourSeen, setTourSeen] = useState(() => { try { return localStorage.getItem('logfern.tour') === 'done'; } catch { return true; } });
+  const endTour = () => { setTouring(false); setTourSeen(true); try { localStorage.setItem('logfern.tour', 'done'); } catch { /* stockage indisponible */ } };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = ((e.target as HTMLElement | null)?.tagName || '').toLowerCase();
+      if (e.key !== '?' || e.ctrlKey || e.metaKey || e.altKey || tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      e.preventDefault();
+      setHelpOpen(true);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   const [updateReady, setUpdateReady] = useState(false);
   useEffect(() => {
     const on = () => setUpdateReady(true);
     window.addEventListener('logfern:update', on);
     return () => window.removeEventListener('logfern:update', on);
   }, []);
+
+  /** Diagnostic recalculé côté page, après l'affichage (données remplacées sans passer par le worker). */
+  const laterIssues = (d: LoadedData) => new Promise<Issue[]>((resolve) => setTimeout(() => resolve(diagnoseAll(d.entries)), 60));
+  /**
+   * Fichier lu comme du texte sans date ni niveau : si un format enregistré par l'utilisateur
+   * reconnaît la plupart de ses lignes, il est appliqué d'office.
+   */
+  const withSavedFormat = (res: LoadResult): LoadResult => {
+    const d = res.data;
+    const plain = d.kind === null && (d.fmt.text || 0) >= d.entries.length * 0.9 && !(d.tMax > d.tMin);
+    if (!plain) return res;
+    for (const f of savedActions.get().formats) {
+      const c = compileFormat(f.pattern);
+      if ('re' in c && matchRate(c.re, d.entries) >= 0.8) {
+        const data = applyFormat(d, c.re);
+        setFormatNote(t.format.auto(f.name));
+        return { data, issues: laterIssues(data) };
+      }
+    }
+    return res;
+  };
+  const [formatNote, setFormatNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (!formatNote) return;
+    const id = setTimeout(() => setFormatNote(null), 5000);
+    return () => clearTimeout(id);
+  }, [formatNote]);
+  const replaceData = (id: number, d: LoadedData) => {
+    tabsRef.current = tabsRef.current.map((x) => (x.id === id ? { ...x, data: d, issues: laterIssues(d) } : x));
+    setTabs(tabsRef.current);
+  };
+
+  // Suivi en direct : les onglets suivis sont relus quand leur fichier change sur le disque
+  const [live, setLive] = useState<ReadonlySet<number>>(() => new Set());
+  const toggleLive = (id: number) => { const next = new Set(live); if (next.has(id)) next.delete(id); else next.add(id); setLive(next); };
+  const reloading = useRef(false);
+  useEffect(() => {
+    if (!live.size) return;
+    const timer = setInterval(async () => {
+      if (reloading.current || busy.current) return;
+      reloading.current = true;
+      try {
+        for (const tab of tabsRef.current) {
+          if (!live.has(tab.id) || !tab.handle) continue;
+          const file = await tab.handle.getFile();
+          if (fileKey(file) === tab.key) continue;
+          if (file.size > LIVE_MAX) {
+            setLive((prev) => { const next = new Set(prev); next.delete(tab.id); return next; });
+            setErrors([new Error(t.viewer.liveOff(LIVE_MAX / 1048576))]);
+            continue;
+          }
+          const res = withSavedFormat(await openFile(file, () => {}));
+          tabsRef.current = tabsRef.current.map((x) => (x.id === tab.id ? { ...x, key: fileKey(file), data: res.data, issues: res.issues } : x));
+          setTabs(tabsRef.current);
+        }
+      } catch { /* fichier momentanément illisible (en cours d'écriture) : on réessaiera */ } finally {
+        reloading.current = false;
+      }
+    }, 2000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live]);
 
   /** Charge une série de fichiers l'un après l'autre ; chacun ouvre un onglet. */
   const run = async (jobs: { key: string; file?: File; load: (p: Progress) => Promise<LoadResult> }[]) => {
@@ -96,7 +181,8 @@ export default function App() {
           const res = await job.load(progress);
           const id = nextId.current++;
           const extra = job.file ? extras.current.get(job.file) : undefined;
-          tabsRef.current = [...tabsRef.current, { id, key: job.key, data: res.data, issues: res.issues, initial: extra?.state, persist: !!extra?.handle }];
+          const loaded = withSavedFormat(res);
+          tabsRef.current = [...tabsRef.current, { id, key: job.key, data: loaded.data, issues: loaded.issues, initial: extra?.state, persist: !!extra?.handle, handle: extra?.handle }];
           if (job.file && extra?.handle) addRecent(job.file, extra.handle, extra.state).then(refreshRecent);
           setTabs(tabsRef.current);
           setActiveId(id);
@@ -144,6 +230,13 @@ export default function App() {
     openFiles(list.map((x) => x.file));
   };
   const pick = canPick() ? () => { pickFiles().then((picked) => { if (picked.length) openWithHandles(picked); }); } : undefined;
+  const openFolder = canPickFolder() ? () => {
+    pickFolder().then((picked) => {
+      if (picked === null) return;
+      if (!picked.length) setErrors([new Error(t.home.folderEmpty)]);
+      else openWithHandles(picked);
+    });
+  } : undefined;
   const openRecent = async (r: RecentFile) => {
     const file = await readRecent(r);
     if (!file) { setErrors([new Error(t.home.recentDenied(r.name))]); return; }
@@ -236,22 +329,32 @@ export default function App() {
           <div className="topbar-end">
             {/* Le lecteur actif y place ses boutons (statistiques, diagnostic) */}
             <div className="viewer-actions" ref={setActionsEl} />
+            <button type="button" className="icon-btn" aria-label={t.help.button} title={t.help.button} onClick={() => setHelpOpen(true)}><IconHelp size={19} /></button>
             <TopControls />
           </div>
         </header>
       )}
+      {tabs.length > 0 && !tourSeen && !touring && (
+        <div className="tour-invite" role="status">
+          <span>{t.help.invite}</span>
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => setTouring(true)}>{t.help.inviteStart}</button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={endTour}>{t.help.inviteNo}</button>
+        </div>
+      )}
       {tabs.map((tab) => (
         <div key={tab.id} className="tabpane" hidden={tab.id !== activeId}>
           <Viewer data={tab.data} issues={tab.issues} active={tab.id === activeId} actionsEl={actionsEl} initial={tab.initial}
-            onState={tab.persist ? (st) => { saveState(tab.key, st); } : undefined} />
+            onState={tab.persist ? (st) => { saveState(tab.key, st); } : undefined}
+            live={live.has(tab.id)} onToggleLive={tab.handle ? () => toggleLive(tab.id) : undefined}
+            onReplaceData={(d) => replaceData(tab.id, d)} />
         </div>
       ))}
       {merged && (
         <div key={merged.key} className="tabpane" hidden={activeId !== MERGED_TAB}>
-          <Viewer data={merged.data} issues={merged.issues} active={activeId === MERGED_TAB} actionsEl={actionsEl} />
+          <Viewer data={merged.data} issues={merged.issues} active={activeId === MERGED_TAB} actionsEl={actionsEl} onReplaceData={() => {}} />
         </div>
       )}
-      {!data && <EmptyState error={errorMsg} onFiles={openFiles} onText={openText} onSample={openSample} onPick={pick}
+      {!data && <EmptyState error={errorMsg} onFiles={openFiles} onText={openText} onSample={openSample} onPick={pick} onPickFolder={openFolder}
         recent={recent} onOpenRecent={openRecent} onClearRecent={() => { clearRecent().then(refreshRecent); }} />}
 
       {data && errorMsg && <div className="toast" role="alert" style={{ whiteSpace: 'pre-line' }}>{errorMsg}</div>}
@@ -272,6 +375,10 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {formatNote && <div className="toast" role="status">{formatNote}</div>}
+      {helpOpen && <HelpDialog onClose={() => setHelpOpen(false)} onTour={tabs.length > 0 ? () => { setHelpOpen(false); setTouring(true); } : null} />}
+      {touring && tabs.length > 0 && <Tour onEnd={endTour} />}
 
       {updateReady && (
         <div className="toast update" role="status">

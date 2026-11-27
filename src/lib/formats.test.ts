@@ -2,6 +2,9 @@ import { deflateRawSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { parseAll, parseLine, tryCloudTrail } from './parse';
 import { unzip } from './zip';
+import { tryCsv } from './csv';
+import { tryWindowsText } from './windows';
+import { makeSample } from './samples';
 
 describe('formats supplémentaires', () => {
   it('Kubernetes CRI : ré-analyse le message du conteneur', () => {
@@ -137,5 +140,38 @@ describe('archives .zip', () => {
 
   it('refuse un fichier qui n’est pas une archive', async () => {
     await expect(unzip(new TextEncoder().encode('pas un zip').buffer as ArrayBuffer)).rejects.toThrow();
+  });
+});
+
+describe('CSV et TSV génériques', () => {
+  it('lit l’en-tête et fait de chaque colonne un champ', () => {
+    const csv = [
+      'timestamp,level,service,message,duration_ms',
+      '2026-11-27T10:00:00Z,INFO,api,"request handled, ok",12',
+      '2026-11-27T10:00:01Z,ERROR,db,"connection ""refused""",3000',
+      '2026-11-27T10:00:02Z,warn,api,slow response,812',
+    ].join('\n');
+    const r = tryCsv(csv, 100)!;
+    expect(r.records).toHaveLength(3);
+    expect(r.records[1]).toMatchObject({ level: 'error', source: 'db', msg: 'connection "refused"', n: 3, time: Date.UTC(2026, 10, 27, 10, 0, 1) });
+    expect(r.records[1].fields).toMatchObject({ service: 'db', duration_ms: '3000' });
+    expect(r.records[2].level).toBe('warn');
+  });
+
+  it('gère les tabulations, les points-virgules et l’absence de colonne message', () => {
+    const tsv = 'date\thost\tstatus\tbytes\n2026-11-27 10:00:00\tweb-1\t200\t512\n2026-11-27 10:00:05\tweb-2\t500\t90';
+    const r = tryCsv(tsv, 100)!;
+    expect(r.records[1].source).toBe('web-2');
+    expect(r.records[1].msg).toBe('status=500 · bytes=90');
+    const semi = 'Date;Niveau;Libellé\n27/11/2026 10:00:00;Erreur;Disque plein\n27/11/2026 10:00:01;Information;OK';
+    expect(tryCsv(semi, 100)!.records.map((x) => x.msg)).toEqual(['Disque plein', 'OK']);
+  });
+
+  it('ne prend pas du texte ordinaire ou un export Windows pour un CSV générique', () => {
+    expect(tryCsv('2026-11-27 10:00:00 ERROR a, b, c\n2026-11-27 10:00:01 INFO d, e, f', 100)).toBeNull();
+    expect(tryCsv('a,b,c\n1,2,3\n4,5,6', 100)).toBeNull();
+    expect(tryCsv('time,level,message\njuste une ligne sans colonnes', 100)).toBeNull();
+    // L'export de l'Observateur d'événements reste reconnu comme tel, avant le CSV générique
+    expect(tryWindowsText(makeSample('windows', 'en').text, 1000)!.kind).toBe('wincsv');
   });
 });

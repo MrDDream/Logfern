@@ -4,7 +4,7 @@ export type Level = 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace';
 export type LevelKey = Level | 'none';
 export type Format = 'json' | 'logfmt' | 'access' | 'syslog' | 'text' | 'windows';
 /** Type de fichier détecté globalement pour les exports Windows (traduit par l'interface). */
-export type FileKind = 'evtx' | 'winxml' | 'pwsh' | 'jsonArray' | 'wincsv' | 'wintxt' | 'cloudtrail';
+export type FileKind = 'evtx' | 'winxml' | 'pwsh' | 'jsonArray' | 'wincsv' | 'wintxt' | 'cloudtrail' | 'csv';
 export type Fields = Record<string, unknown>;
 
 /** Partie structurée d'un événement Windows : messages traduits et vue détaillée. */

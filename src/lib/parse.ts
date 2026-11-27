@@ -34,9 +34,9 @@ export function normLevel(v: unknown): Level | null {
     return null;
   }
   const s = String(v).toLowerCase().replace(/[^a-z]/g, '');
-  if (/^(fatal|panic|emerg|emergency|alert|crit|critical|severe|ftl|f)$/.test(s)) return 'fatal';
-  if (/^(error|err|eror|e)$/.test(s)) return 'error';
-  if (/^(warn|warning|wrn|w)$/.test(s)) return 'warn';
+  if (/^(fatal|panic|emerg|emergency|alert|crit|critical|critique|severe|ftl|f)$/.test(s)) return 'fatal';
+  if (/^(error|err|eror|erreur|e)$/.test(s)) return 'error';
+  if (/^(warn|warning|wrn|avertissement|alerte|w)$/.test(s)) return 'warn';
   if (/^(info|inf|information|informational|notice|i)$/.test(s)) return 'info';
   if (/^(debug|dbg|verbose|d|v)$/.test(s)) return 'debug';
   if (/^(trace|trc|t)$/.test(s)) return 'trace';

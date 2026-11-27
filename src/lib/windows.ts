@@ -8,6 +8,7 @@
 import type { Fields, FileKind, Level, ParsedLine, WinInfo } from './types';
 import { parseDate, parseJson } from './parse';
 import { winMessage } from './winEvents';
+import { parseCsv } from './csv';
 
 const WIN_LEVEL: Record<number, Level> = { 0: 'info', 1: 'fatal', 2: 'error', 3: 'warn', 4: 'info', 5: 'debug' };
 
@@ -450,36 +451,6 @@ export async function parseEvtx(buf: ArrayBuffer, max: number, onProgress: (pct:
 }
 
 // ---------- Exports texte de l'Observateur d'événements / PowerShell ----------
-
-function parseCsv(text: string, delim: string, maxRows: number): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let f = '';
-  let q = false;
-  let i = 0;
-  const n = text.length;
-  while (i < n) {
-    const c = text.charAt(i);
-    if (q) {
-      if (c === '"') {
-        if (text.charAt(i + 1) === '"') { f += '"'; i += 2; continue; }
-        q = false; i++; continue;
-      }
-      f += c; i++; continue;
-    }
-    if (c === '"' && f === '') { q = true; i++; continue; }
-    if (c === delim) { row.push(f); f = ''; i++; continue; }
-    if (c === '\r') { i++; continue; }
-    if (c === '\n') {
-      row.push(f); rows.push(row); row = []; f = ''; i++;
-      if (rows.length >= maxRows) break;
-      continue;
-    }
-    f += c; i++;
-  }
-  if (f !== '' || row.length) { row.push(f); rows.push(row); }
-  return rows;
-}
 
 function fold(s: string): string {
   return stripAccents(String(s)).replace(/[’']/g, '').toLowerCase().trim();

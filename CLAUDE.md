@@ -19,6 +19,8 @@ Publié sur GitHub Pages à chaque push sur `main` : https://mrddream.github.io/
 - L'en-tête (logo, onglets, langue, thème) est rendu une seule fois par `App` ; chaque `Viewer` y place ses boutons par un portail
 - `src/saved.ts` (filtres enregistrés, surlignages, historique) et `src/lib/recent.ts` (fichiers récents, IndexedDB) ne stockent
   rien hors de l'appareil
+- Graphiques : suivre le skill `dataviz` (une série, un seul axe, couleur `--series` validée sur les deux thèmes,
+  infobulle au survol et au clavier, tableau des valeurs)
 - Toute règle de diagnostic a un exemple dans `src/lib/diagnose.test.ts`
 - README en anglais (`README.md`) et en français (`README.fr.md`) : les tenir à jour ensemble
 

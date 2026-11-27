@@ -213,3 +213,124 @@ test('journal Windows : filtre par ID d’événement, par jour et par plage d�
   await expect(days.getByLabel('To')).toHaveValue(first!);
   await expect(page.getByRole('button', { name: 'Remove the day filter' })).toBeVisible();
 });
+
+test('retour à la ligne : défilement continu avec des lignes de hauteurs différentes', async ({ page }) => {
+  const N = 20_000;
+  const t0 = Date.UTC(2026, 10, 27, 8, 0, 0);
+  const lines: string[] = [];
+  for (let i = 0; i < N; i++) {
+    const ts = new Date(t0 + i * 1000).toISOString().replace('T', ' ').slice(0, 19);
+    // Une ligne sur trois est très longue : elle occupe plusieurs lignes à l'écran
+    lines.push(ts + ' INFO [api] line #' + i + (i % 3 === 0 ? ' ' + 'lorem ipsum dolor sit amet '.repeat(20) : ''));
+  }
+  await upload(page, 'wrap.log', lines.join('\n'));
+  await expect(rows(page).first()).toBeVisible();
+  await page.getByTitle('Show long messages in full').click();
+  await expect(page.locator('.tabpane:not([hidden]) .list.wrap')).toBeVisible();
+  // Plus de bouton « afficher plus » : seules les lignes visibles sont montées
+  await expect(page.getByText(/Show \d+ more/)).toHaveCount(0);
+  expect(await rows(page).count()).toBeLessThan(200);
+  const heights = await rows(page).evaluateAll((els) => els.slice(0, 6).map((el) => Math.round(el.getBoundingClientRect().height)));
+  expect(Math.max(...heights)).toBeGreaterThan(Math.min(...heights) * 1.8);
+
+  // Tout en bas : la dernière ligne est atteinte
+  const list = page.locator('.tabpane:not([hidden]) .list');
+  await list.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await expect(async () => {
+    await list.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await expect(rows(page).last()).toContainText('#' + (N - 1));
+  }).toPass();
+
+  // Navigation au clavier : la ligne sélectionnée reste visible
+  await list.evaluate((el) => { el.scrollTop = 0; });
+  await page.keyboard.press('ArrowDown');
+  for (let i = 0; i < 40; i++) await page.keyboard.press('ArrowDown');
+  const sel = page.locator('.tabpane:not([hidden]) .row.sel');
+  await expect(sel).toContainText('#40');
+  await expect(sel).toBeInViewport();
+});
+
+test('CSV générique : colonnes reconnues et filtrables', async ({ page }) => {
+  await upload(page, 'app.csv', [
+    'timestamp,level,service,message,duration_ms',
+    '2026-11-27T10:00:00Z,INFO,api,"request handled, ok",12',
+    '2026-11-27T10:00:01Z,ERROR,db,"connection refused",3000',
+    '2026-11-27T10:00:02Z,WARN,api,slow response,812',
+  ].join('\n'));
+  await expect(rows(page)).toHaveCount(3);
+  await expect(page.getByRole('tab', { selected: true })).toContainText('CSV table');
+  await page.getByRole('combobox', { name: 'Search the logs' }).fill('duration_ms:>=800');
+  await expect(rows(page)).toHaveCount(2);
+});
+
+test('suivi en direct : les lignes ajoutées au fichier apparaissent', async ({ page }) => {
+  // Fichier du système de fichiers privé du navigateur, inscrit comme fichier récent (voir le test précédent)
+  const supported = await page.evaluate(async () => {
+    if (!('showOpenFilePicker' in window)) return false;
+    const dir = await navigator.storage.getDirectory();
+    const handle = await dir.getFileHandle('live.log', { create: true });
+    const w = await handle.createWritable();
+    await w.write('2026-11-27 10:00:00 INFO [api] start\n2026-11-27 10:00:01 INFO [api] ready\n');
+    await w.close();
+    const file = await handle.getFile();
+    await new Promise<void>((resolve, reject) => {
+      const req = indexedDB.open('logfern', 1);
+      req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains('recent')) req.result.createObjectStore('recent', { keyPath: 'key' }); };
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const tx = req.result.transaction('recent', 'readwrite');
+        tx.objectStore('recent').put({ key: file.name + '|' + file.size + '|' + file.lastModified, name: file.name, size: file.size, lastModified: file.lastModified, openedAt: Date.now(), handle });
+        tx.oncomplete = () => { req.result.close(); resolve(); };
+        tx.onerror = () => reject(tx.error);
+      };
+    });
+    return true;
+  });
+  test.skip(!supported, 'accès aux fichiers non disponible dans ce navigateur');
+  await page.reload();
+  await page.getByRole('region', { name: 'Recent files' }).getByRole('button', { name: /live\.log/ }).click();
+  await expect(rows(page)).toHaveCount(2);
+
+  await page.getByRole('button', { name: 'Live' }).click();
+  await expect(page.getByRole('button', { name: 'Live' })).toHaveAttribute('aria-pressed', 'true');
+  await page.evaluate(async () => {
+    const dir = await navigator.storage.getDirectory();
+    const handle = await dir.getFileHandle('live.log');
+    const w = await handle.createWritable({ keepExistingData: true });
+    const size = (await handle.getFile()).size;
+    await w.seek(size);
+    await w.write('2026-11-27 10:00:05 ERROR [db] connection refused\n');
+    await w.close();
+  });
+  await expect(rows(page)).toHaveCount(3, { timeout: 10_000 });
+  await expect(rows(page).last()).toContainText('connection refused');
+  await expect(page.getByRole('tab', { selected: true })).toContainText('3 entries');
+});
+
+test('aide, visite guidée et graphique d’un champ', async ({ page }) => {
+  await page.getByRole('button', { name: /JSON lines/ }).click();
+  await expect(rows(page).first()).toBeVisible();
+  // Invitation à la visite, proposée une seule fois
+  await page.getByRole('button', { name: 'Start the tour' }).click();
+  const tour = page.getByRole('dialog');
+  await expect(tour).toContainText('Step 1 of 6');
+  await page.keyboard.press('ArrowRight');
+  await expect(tour).toContainText('Step 2 of 6');
+  await page.keyboard.press('Escape');
+  await expect(page.getByText(/New here\?/)).toHaveCount(0);
+
+  await page.keyboard.press('?');
+  await expect(page.getByRole('dialog', { name: 'Help' })).toContainText('Keyboard shortcuts');
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', { name: 'Statistics' }).click();
+  const chart = page.getByRole('region', { name: 'Chart of a field' });
+  await expect(chart.locator('select').first()).toHaveValue('duration');
+  await expect(chart.locator('path.chart-line').first()).toBeVisible();
+  // Lecture au clavier : la flèche affiche la valeur d'une tranche
+  await chart.locator('.chart-box').focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(chart.locator('.chart-tip')).toBeVisible();
+  await chart.getByText('Values as a table').click();
+  await expect(chart.locator('tbody tr').first()).toBeVisible();
+});

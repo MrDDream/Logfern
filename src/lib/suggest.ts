@@ -13,7 +13,7 @@ export interface Suggestion {
   caret: number;
 }
 
-const BUILTIN = ['level', 'source', 'msg', 'line'];
+const BUILTIN = ['level', 'source', 'msg', 'line', 'id'];
 const MAX = 8;
 
 /** Jeton en cours de saisie : ce qui précède le curseur depuis le dernier espace (hors guillemets ouverts). */
@@ -67,7 +67,7 @@ export function suggest(text: string, caret: number, keys: ReadonlySet<string>, 
       return LEVELS.filter((l) => l.startsWith(typed.toLowerCase())).slice(0, MAX).map((l) => done(key + ':' + l, key + ':' + l));
     }
     if (/^(msg|message|line)$/i.test(key)) return [];
-    const k = /^(source|src)$/i.test(key) ? 'source' : key;
+    const k = /^(source|src)$/i.test(key) ? 'source' : key === 'id' ? 'EventID' : key;
     return topValues(entries, k, typed)
       .filter((x) => x.v.toLowerCase() !== typed.toLowerCase() || true)
       .map((x) => done(key + ':' + x.v, key + ':' + (/[\s"]/.test(x.v) ? quote(x.v) : x.v), fmt(x.n)));

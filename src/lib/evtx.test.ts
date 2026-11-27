@@ -51,6 +51,21 @@ describe('décodeur .evtx sur un vrai fichier', () => {
     expect(E.filter((x) => /^Event \d+/.test(x.msg)).map((x) => x.win!.id)).toEqual([]);
   });
 
+  it('traduit SID, privilèges, droits d’accès et codes Kerberos', () => {
+    expect(winValueLabel('SubjectUserSid', 'S-1-5-18', 'en')).toBe('SYSTEM');
+    expect(winValueLabel('TargetSid', 'S-1-5-32-544', 'fr')).toBe('Administrateurs');
+    expect(winValueLabel('TargetSid', 'S-1-5-21-1004336348-1177238915-682003330-512', 'en')).toBe('Domain Admins');
+    expect(winValueLabel('TargetSid', 'S-1-5-21-1004336348-1177238915-682003330-1104', 'en')).toBe('');
+    expect(winValueLabel('PrivilegeList', 'SeTcbPrivilege', 'fr')).toBe('agir en tant que partie du système d’exploitation');
+    expect(winValueLabel('PrivilegeList', 'SeDebugPrivilege\n\t\t\tSeBackupPrivilege', 'en')).toBe('debug programs ; back up files and directories');
+    expect(winValueLabel('AccessList', '%%4416\n\t\t\t\t%%4417', 'en')).toBe('ReadData / ListDirectory, WriteData / AddFile');
+    expect(winValueLabel('AccessList', '%%4416 %%999999', 'en')).toBe('');
+    // Le même champ Status n'a pas le même sens pour un événement Kerberos
+    expect(winValueLabel('Status', '0x18', 'en', '4771')).toBe('wrong password');
+    expect(winValueLabel('Status', '0x18', 'en', '4625')).toBe('');
+    expect(winValueLabel('TicketEncryptionType', '0x12', 'en')).toBe('AES256');
+  });
+
   it('s’arrête à la limite demandée', async () => {
     const r = await parseEvtx(buf, 3);
     expect(r.records).toHaveLength(3);

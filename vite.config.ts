@@ -1,5 +1,6 @@
+import { execSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { defineConfig } from 'vitest/config';
 import type { Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
@@ -85,7 +86,14 @@ self.addEventListener('fetch', (e) => {
   };
 }
 
+/** Version affichée dans l'application : numéro du paquet et commit du build. */
+function appVersion(): string {
+  const v = (JSON.parse(readFileSync('package.json', 'utf8')) as { version: string }).version;
+  try { return 'v' + v + ' · ' + execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); } catch { return 'v' + v; }
+}
+
 export default defineConfig({
+  define: { __APP_VERSION__: JSON.stringify(appVersion()) },
   // Chemins relatifs : le build fonctionne aussi bien à la racine d'un domaine
   // que dans un sous-dossier (GitHub Pages : /Logfern/).
   base: './',

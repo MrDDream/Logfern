@@ -42,6 +42,10 @@ export interface Filters {
  */
 export interface WhenFilter { dayFrom: number | null; dayTo: number | null; timeFrom: number | null; timeTo: number | null }
 
+/** Filtre de date et d'heure tel que saisi : dates AAAA-MM-JJ, heures en texte libre sur 24 h. */
+export interface WhenInput { dayFrom: string; dayTo: string; timeFrom: string; timeTo: string }
+export const NO_WHEN: WhenInput = { dayFrom: '', dayTo: '', timeFrom: '', timeTo: '' };
+
 /** Vrai si l'instant satisfait le filtre de date et d'heure. */
 export function matchWhen(w: WhenFilter, ms: number): boolean {
   const [day, sec] = dayAndSecond(ms);

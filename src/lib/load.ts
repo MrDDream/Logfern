@@ -3,6 +3,7 @@
 
 import { buildResult, decodeText, parseAllAsync, tryCloudTrail } from './parse';
 import { looksLikeWindowsXml, parseEvtx, tryWindowsText } from './windows';
+import { tryCsv } from './csv';
 import { MAX_LINES, type FileKind, type Format, type LevelKey, type LogEntry, type ParseResult } from './types';
 
 export interface SourceOption { value: string; count: number }
@@ -71,9 +72,10 @@ export async function loadText(text: string, name: string, size: number, progres
   let win = null;
   try { win = tryWindowsText(text, MAX_LINES); } catch { win = null; }
   const trail = win ? null : tryCloudTrail(text, MAX_LINES);
-  const doc = win ?? trail;
+  const csv = win || trail ? null : tryCsv(text, MAX_LINES);
+  const doc = win ?? trail ?? csv;
   const res = doc ? buildResult(doc.records, doc.truncated) : await parseAllAsync(text, step);
-  return toLoadedData(res, name, size, win?.kind ?? (trail ? 'cloudtrail' : null), res.truncated ? { code: 'truncated', max: MAX_LINES } : null);
+  return toLoadedData(res, name, size, win?.kind ?? (trail ? 'cloudtrail' : csv ? 'csv' : null), res.truncated ? { code: 'truncated', max: MAX_LINES } : null);
 }
 
 async function loadBuffer(buf: ArrayBuffer, name: string, size: number, progress: Progress): Promise<LoadedData> {

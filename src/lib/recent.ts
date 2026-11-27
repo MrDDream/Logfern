@@ -3,9 +3,22 @@
 // avec les derniers filtres appliqués. Rien n'est copié : le fichier est relu sur le disque à la réouverture.
 
 import type { LevelKey } from './types';
+import type { WhenInput } from './view';
 
 /** Filtres mémorisés pour un fichier. */
-export interface ViewerState { query: string; regex: boolean; source: string; levels: Record<LevelKey, boolean> }
+export interface ViewerState {
+  query: string;
+  regex: boolean;
+  source: string;
+  levels: Record<LevelKey, boolean>;
+  /** Jours et heures, ID d'événements Windows. */
+  when?: WhenInput;
+  eventIds?: string[];
+  /** Période zoomée sur la frise (propre à ce fichier). */
+  period?: [number, number] | null;
+  /** Lignes épinglées et leur note. */
+  pins?: [number, string][];
+}
 
 export interface RecentFile {
   key: string;
@@ -108,6 +121,25 @@ export async function pickFiles(): Promise<Picked[]> {
     const handles = await (window as PickerWindow).showOpenFilePicker!({ multiple: true });
     return await Promise.all(handles.map(async (handle) => ({ file: await handle.getFile(), handle })));
   } catch { return []; }
+}
+
+/** Extensions considérées comme des journaux à l'ouverture d'un dossier. */
+const LOG_FILE = /\.(log|txt|out|err|json|jsonl|ndjson|csv|tsv|xml|evtx|gz)(\.\d+)?$|\.log\.[\w-]+$/i;
+
+/** Vrai si le navigateur sait ouvrir un dossier entier. */
+export function canPickFolder(): boolean {
+  return canPick() && typeof (window as Window & { showDirectoryPicker?: unknown }).showDirectoryPicker === 'function';
+}
+
+/** Ouvre un dossier et renvoie ses fichiers de log (premier niveau, 20 au plus, par nom). null si l'utilisateur annule. */
+export async function pickFolder(max = 20): Promise<Picked[] | null> {
+  try {
+    const dir = await (window as unknown as { showDirectoryPicker: () => Promise<{ values: () => AsyncIterable<FileSystemHandle> }> }).showDirectoryPicker();
+    const handles: FileSystemFileHandle[] = [];
+    for await (const h of dir.values()) if (h.kind === 'file' && LOG_FILE.test(h.name)) handles.push(h as FileSystemFileHandle);
+    handles.sort((a, b) => a.name.localeCompare(b.name));
+    return await Promise.all(handles.slice(0, max).map(async (handle) => ({ file: await handle.getFile(), handle })));
+  } catch { return null; }
 }
 
 /** Poignées des fichiers déposés (à appeler pendant l'événement `drop`). */

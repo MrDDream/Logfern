@@ -17,6 +17,8 @@ export interface Tab {
   initial?: ViewerState;
   /** Vrai si le fichier figure dans les fichiers récents : ses filtres sont alors mémorisés. */
   persist?: boolean;
+  /** Poignée d'accès au fichier, pour le relire quand il change (suivi en direct). */
+  handle?: FileSystemFileHandle;
 }
 
 /** Identifiant de l'onglet « Tous les fichiers » (vue fusionnée). */

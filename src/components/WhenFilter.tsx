@@ -4,12 +4,11 @@
 import { useState } from 'react';
 import { usePrefs } from '../prefs';
 import { parseClock } from '../lib/format';
+import { NO_WHEN, type WhenInput } from '../lib/view';
 import { IconCalendar } from './Icons';
 import { usePopover } from './usePopover';
 
-/** Valeurs saisies : dates au format AAAA-MM-JJ, heures en texte libre. */
-export interface WhenInput { dayFrom: string; dayTo: string; timeFrom: string; timeTo: string }
-export const NO_WHEN: WhenInput = { dayFrom: '', dayTo: '', timeFrom: '', timeTo: '' };
+export { NO_WHEN, type WhenInput } from '../lib/view';
 
 interface Props {
   value: WhenInput;

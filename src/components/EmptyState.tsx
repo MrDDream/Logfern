@@ -5,7 +5,7 @@ import { useState, type ChangeEvent } from 'react';
 import { usePrefs } from '../prefs';
 import { LogoMark } from './Brand';
 import { TopControls } from './TopControls';
-import { IconClipboard, IconFile, IconGroup, IconLines, IconLock, IconSearch, IconStethoscope, IconUpload } from './Icons';
+import { IconClipboard, IconFile, IconFolder, IconGroup, IconLines, IconLock, IconSearch, IconStethoscope, IconUpload } from './Icons';
 import { SAMPLE_KINDS, type SampleKind } from '../lib/samples';
 import type { RecentFile } from '../lib/recent';
 import { fmtSize } from '../lib/format';
@@ -17,6 +17,8 @@ interface Props {
   onSample: (kind: SampleKind) => void;
   /** Ouvre le sélecteur de fichiers natif, quand le navigateur sait rouvrir un fichier plus tard. */
   onPick?: () => void;
+  /** Ouvre tous les journaux d'un dossier (navigateurs qui le permettent). */
+  onPickFolder?: () => void;
   recent: RecentFile[];
   onOpenRecent: (r: RecentFile) => void;
   onClearRecent: () => void;
@@ -24,7 +26,7 @@ interface Props {
 
 const FEATURE_ICONS = [IconSearch, IconGroup, IconLines, IconStethoscope];
 
-export function EmptyState({ error, onFiles, onText, onSample, onPick, recent, onOpenRecent, onClearRecent }: Props) {
+export function EmptyState({ error, onFiles, onText, onSample, onPick, onPickFolder, recent, onOpenRecent, onClearRecent }: Props) {
   const { t } = usePrefs();
   const h = t.home;
   const [showPaste, setShowPaste] = useState(false);
@@ -73,6 +75,7 @@ export function EmptyState({ error, onFiles, onText, onSample, onPick, recent, o
                   {h.choose}
                   <input className="sr" type="file" multiple onChange={pickFiles} onClick={(e) => { if (onPick) { e.preventDefault(); onPick(); } }} />
                 </label>
+                {onPickFolder && <button className="btn" type="button" onClick={onPickFolder}><IconFolder />{h.folder}</button>}
                 <button className="btn toggle" type="button" aria-pressed={showPaste} onClick={() => setShowPaste(!showPaste)}>
                   <IconClipboard />
                   {h.paste}

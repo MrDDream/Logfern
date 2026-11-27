@@ -211,6 +211,106 @@ const RULES: Rule[] = [
     query: winQuery,
   },
 
+  {
+    id: 'win-task', platform: 'windows', severity: 'medium',
+    test: win(/taskscheduler/i, ['101', '103', '111', '202', '203', '329']),
+    title: { en: 'Scheduled task failed', fr: 'Échec d’une tâche planifiée' },
+    why: { en: 'Task Scheduler could not start a task or its action, the action returned an error, or the task was stopped (timeout, manual stop).', fr: 'Le Planificateur de tâches n’a pas pu démarrer une tâche ou son action, l’action a renvoyé une erreur, ou la tâche a été arrêtée (délai, arrêt manuel).' },
+    steps: {
+      en: ['Read the result code in the event: 0x1 generic failure of the program, 0x2 file not found, 0x41301 still running, 0x8007052E wrong credentials.', 'Check the account the task runs as (password changed, “Log on as a batch job” right).', 'Run the same command by hand in a console opened with that account.', 'Review “Start in”, the triggers and “Stop the task if it runs longer than”.'],
+      fr: ['Lisez le code de résultat dans l’événement : 0x1 échec générique du programme, 0x2 fichier introuvable, 0x41301 encore en cours, 0x8007052E identifiants erronés.', 'Vérifiez le compte d’exécution de la tâche (mot de passe changé, droit « Ouvrir une session en tant que tâche »).', 'Lancez la même commande à la main dans une console ouverte avec ce compte.', 'Revoyez « Commencer dans », les déclencheurs et « Arrêter la tâche si elle s’exécute plus de ».'],
+    },
+    query: (e) => 'Task Scheduler event ' + (e.win?.id ?? '') + ' ' + (e.win?.data.ResultCode || e.msg.match(/0x[0-9a-f]+/i)?.[0] || 'task failed'),
+  },
+  {
+    id: 'win-sql-login', platform: 'db', severity: 'medium',
+    test: win(/^MSSQL(SERVER|\$.+)$/i, ['18456', '17806', '17836', '18452']),
+    title: { en: 'SQL Server login failed', fr: 'Échec de connexion à SQL Server' },
+    why: { en: 'SQL Server refused a connection. The “State” number in the message tells why (wrong password, disabled login, database unavailable, Windows authentication problem).', fr: 'SQL Server a refusé une connexion. Le numéro « State » du message indique pourquoi (mot de passe erroné, connexion désactivée, base indisponible, problème d’authentification Windows).' },
+    steps: {
+      en: ['Read the State: 2 or 5 unknown login, 8 wrong password, 7 login disabled, 38 or 40 database not accessible, 58 SQL authentication not enabled.', 'Many failures from one client usually mean an application or service still using an old password.', 'Errors 17806 / 18452 (SSPI): check the SPN of the SQL service account (`setspn -L <account>`) and the clock.'],
+      fr: ['Lisez le State : 2 ou 5 connexion inconnue, 8 mot de passe erroné, 7 connexion désactivée, 38 ou 40 base inaccessible, 58 authentification SQL non activée.', 'Beaucoup d’échecs depuis un même client indiquent souvent une application ou un service utilisant encore un ancien mot de passe.', 'Erreurs 17806 / 18452 (SSPI) : vérifiez le SPN du compte de service SQL (`setspn -L <compte>`) et l’horloge.'],
+    },
+    query: (e) => 'SQL Server error ' + (e.win?.id ?? '18456') + ' ' + (e.msg.match(/State:? ?\d+/i)?.[0] ?? 'login failed state'),
+  },
+  {
+    id: 'win-sql-storage', platform: 'db', severity: 'high',
+    test: win(/^MSSQL(SERVER|\$.+)$/i, ['823', '824', '825', '9002', '1105', '3041', '701', '17883']),
+    title: { en: 'SQL Server storage or resource error', fr: 'Erreur de stockage ou de ressources SQL Server' },
+    why: { en: '823 / 824 / 825 are I/O errors on database files (possible corruption); 9002 is a full transaction log; 1105 a full filegroup; 3041 a failed backup; 701 lack of memory.', fr: '823 / 824 / 825 sont des erreurs d’E/S sur les fichiers de base (corruption possible) ; 9002 un journal de transactions plein ; 1105 un groupe de fichiers plein ; 3041 une sauvegarde échouée ; 701 un manque de mémoire.' },
+    steps: {
+      en: ['823 / 824 / 825: run `DBCC CHECKDB` and check the disk and controller in the System log; restore from a backup if corruption is confirmed.', '9002: find why the log cannot be truncated (`SELECT name, log_reuse_wait_desc FROM sys.databases`), then back up the log or free space.', '1105: free disk space or let the files grow.', '3041: read the SQL Server error log just before for the real cause (path, permissions, space).'],
+      fr: ['823 / 824 / 825 : lancez `DBCC CHECKDB` et vérifiez disque et contrôleur dans le journal Système ; restaurez une sauvegarde si la corruption est confirmée.', '9002 : cherchez pourquoi le journal ne peut pas être tronqué (`SELECT name, log_reuse_wait_desc FROM sys.databases`), puis sauvegardez le journal ou libérez de l’espace.', '1105 : libérez de l’espace disque ou autorisez la croissance des fichiers.', '3041 : lisez le journal d’erreurs SQL Server juste avant pour la cause réelle (chemin, droits, espace).'],
+    },
+    query: (e) => 'SQL Server error ' + (e.win?.id ?? ''),
+  },
+  {
+    id: 'win-hyperv', platform: 'windows', severity: 'high',
+    test: win(/hyper-v-(vmms|worker|synthstor|hypervisor|vmswitch)/i, ['16060', '18590', '15130', '14050', '12010', '12030']),
+    title: { en: 'Hyper-V virtual machine problem', fr: 'Problème de machine virtuelle Hyper-V' },
+    why: { en: 'A virtual machine failed to start, hit a fatal error, or was paused because the host volume holding its disks is full (16060).', fr: 'Une machine virtuelle n’a pas pu démarrer, a rencontré une erreur fatale, ou a été mise en pause car le volume hôte de ses disques est plein (16060).' },
+    steps: {
+      en: ['16060: free space on the volume holding the VHDX files and checkpoints, then resume the VM.', 'Start failures: check that the virtual disks and the configuration path are reachable and that the VM’s account has rights on them.', 'Look for old checkpoints (`Get-VMSnapshot *`): they grow the differencing disks.', 'Fatal errors (18590): read the bug check code in the event and update integration services and the host.'],
+      fr: ['16060 : libérez de l’espace sur le volume des fichiers VHDX et des points de contrôle, puis reprenez la machine.', 'Échecs de démarrage : vérifiez que les disques virtuels et le chemin de configuration sont accessibles et que le compte de la machine a les droits dessus.', 'Cherchez d’anciens points de contrôle (`Get-VMSnapshot *`) : ils font grossir les disques de différenciation.', 'Erreurs fatales (18590) : lisez le code d’arrêt dans l’événement et mettez à jour les services d’intégration et l’hôte.'],
+    },
+    query: winQuery,
+  },
+  {
+    id: 'win-rdp', platform: 'network', severity: 'low',
+    test: (e) => win(/^TermDD$/i, ['50', '56'])(e) || win(/rdpcorets/i, ['140'])(e),
+    title: { en: 'Remote Desktop connection errors', fr: 'Erreurs de connexion Bureau à distance' },
+    why: { en: 'RDP sessions were dropped at the protocol level or failed to authenticate. On a server exposed to the Internet these are usually scanners; on an internal one, network or encryption mismatches.', fr: 'Des sessions RDP ont été coupées au niveau du protocole ou n’ont pas pu s’authentifier. Sur un serveur exposé à Internet, ce sont souvent des scanners ; en interne, un problème de réseau ou de chiffrement.' },
+    steps: {
+      en: ['Check where the connections come from (client address in the event) and whether port 3389 is reachable from the Internet.', 'Put RDP behind a VPN or an RD Gateway and require Network Level Authentication.', 'For internal clients, update the RDP client and the network driver; look for packet loss or an MTU problem.'],
+      fr: ['Regardez d’où viennent les connexions (adresse du client dans l’événement) et si le port 3389 est joignable depuis Internet.', 'Placez RDP derrière un VPN ou une passerelle Bureau à distance et exigez l’authentification au niveau du réseau.', 'Pour des clients internes, mettez à jour le client RDP et le pilote réseau ; cherchez des pertes de paquets ou un problème de MTU.'],
+    },
+    query: winQuery,
+  },
+  {
+    id: 'win-bitlocker', platform: 'windows', severity: 'medium',
+    test: win(/bitlocker-api/i, ['846', '851', '853', '854']),
+    title: { en: 'BitLocker could not encrypt or escrow its key', fr: 'BitLocker n’a pas pu chiffrer ou sauvegarder sa clé' },
+    why: { en: 'Automatic drive encryption did not start (TPM or Secure Boot requirement not met), or the recovery key could not be saved to the directory.', fr: 'Le chiffrement automatique du lecteur n’a pas démarré (exigence TPM ou démarrage sécurisé non remplie), ou la clé de récupération n’a pas pu être enregistrée dans l’annuaire.' },
+    steps: {
+      en: ['Check the state: `manage-bde -status` and `Get-Tpm`.', '851 / 853 / 854: enable TPM and Secure Boot in the firmware, remove bootable media, then retry.', '846: check connectivity to the directory, then back up the key again (`BackupToAAD-BitLockerKeyProtector` or `manage-bde -protectors -adbackup`).'],
+      fr: ['Vérifiez l’état : `manage-bde -status` et `Get-Tpm`.', '851 / 853 / 854 : activez le TPM et le démarrage sécurisé dans le microprogramme, retirez tout média de démarrage, puis réessayez.', '846 : vérifiez la connexion à l’annuaire, puis sauvegardez de nouveau la clé (`BackupToAAD-BitLockerKeyProtector` ou `manage-bde -protectors -adbackup`).'],
+    },
+    query: winQuery,
+  },
+  {
+    id: 'win-dns-server', platform: 'network', severity: 'high',
+    test: win(/dns-server-service/i, ['4000', '4007', '4013', '4015']),
+    title: { en: 'DNS server cannot read Active Directory', fr: 'Le serveur DNS n’arrive pas à lire Active Directory' },
+    why: { en: 'The DNS service could not load its zones from Active Directory: the directory is not ready yet (common at boot, 4013), or it is unreachable or damaged.', fr: 'Le service DNS n’a pas pu charger ses zones depuis Active Directory : l’annuaire n’est pas encore prêt (fréquent au démarrage, 4013), ou il est injoignable ou endommagé.' },
+    steps: {
+      en: ['A single 4013 at boot that clears by itself is normal on a lone domain controller.', 'Otherwise check replication (`repadmin /replsummary`) and that the server’s DNS client points to another DC first, then to itself.', 'Run `dcdiag /test:dns /v`.'],
+      fr: ['Un seul 4013 au démarrage, qui disparaît de lui-même, est normal sur un contrôleur de domaine isolé.', 'Sinon, vérifiez la réplication (`repadmin /replsummary`) et que le client DNS du serveur pointe d’abord vers un autre contrôleur, puis vers lui-même.', 'Lancez `dcdiag /test:dns /v`.'],
+    },
+    query: winQuery,
+  },
+  {
+    id: 'win-dhcp', platform: 'network', severity: 'high',
+    test: win(/dhcp-server/i, ['1046', '1059', '1063', '1020']),
+    title: { en: 'DHCP server not authorised or out of addresses', fr: 'Serveur DHCP non autorisé ou à court d’adresses' },
+    why: { en: '1046 / 1059: the DHCP server is not authorised in Active Directory and does not serve clients. 1020 / 1063: a scope is nearly or completely out of addresses.', fr: '1046 / 1059 : le serveur DHCP n’est pas autorisé dans Active Directory et ne sert pas les clients. 1020 / 1063 : une étendue est presque ou totalement à court d’adresses.' },
+    steps: {
+      en: ['Authorise the server: `Add-DhcpServerInDC`, then restart the DHCP Server service.', 'Scope usage: `Get-DhcpServerv4ScopeStatistics`.', 'Shorten the lease duration, enlarge the scope, or remove stale leases and reservations.'],
+      fr: ['Autorisez le serveur : `Add-DhcpServerInDC`, puis redémarrez le service Serveur DHCP.', 'Occupation des étendues : `Get-DhcpServerv4ScopeStatistics`.', 'Raccourcissez la durée des baux, agrandissez l’étendue, ou supprimez baux et réservations obsolètes.'],
+    },
+    query: winQuery,
+  },
+  {
+    id: 'win-print', platform: 'windows', severity: 'low',
+    test: win(/printservice/i, ['372', '315', '808', '215']),
+    title: { en: 'Printing or printer driver error', fr: 'Erreur d’impression ou de pilote d’imprimante' },
+    why: { en: 'A document failed to print (372), a printer could not be shared (315), or a driver could not be loaded or installed (808, 215).', fr: 'Un document n’a pas pu être imprimé (372), une imprimante n’a pas pu être partagée (315), ou un pilote n’a pas pu être chargé ou installé (808, 215).' },
+    steps: {
+      en: ['372: read the Win32 error code in the event; restart the Print Spooler and clear `C:\\Windows\\System32\\spool\\PRINTERS`.', 'Driver errors: reinstall the manufacturer’s current driver, preferably a type 4 or a universal one.', 'Since the 2021 “PrintNightmare” fixes, installing a driver from a print server requires administrator rights: deploy drivers centrally.'],
+      fr: ['372 : lisez le code d’erreur Win32 dans l’événement ; redémarrez le Spouleur d’impression et videz `C:\\Windows\\System32\\spool\\PRINTERS`.', 'Erreurs de pilote : réinstallez le pilote actuel du fabricant, de préférence de type 4 ou universel.', 'Depuis les correctifs « PrintNightmare » de 2021, installer un pilote depuis un serveur d’impression demande des droits d’administrateur : déployez les pilotes de façon centralisée.'],
+    },
+    query: winQuery,
+  },
+
   // ---------------- Linux / système ----------------
   {
     id: 'oom', platform: 'linux', severity: 'high',

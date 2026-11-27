@@ -30,6 +30,9 @@ interface Props {
   onExcludeSource: () => void;
   pinned: boolean;
   onPin: () => void;
+  /** Note attachée à la ligne épinglée. */
+  note: string;
+  onNote: (text: string) => void;
   onFollow: (id: string) => void;
   /** Ne garder que les événements Windows de cet ID. */
   onEventId: (id: string) => void;
@@ -75,7 +78,7 @@ function KvRow({ k, v, kind = 'str', depth = 0, note, onSearch, onExclude, onFol
   );
 }
 
-export function DetailPanel({ entry: sel, group: g, kind, onClose, onPrev, onNext, onContext, onSource, onSimilar, onCopy, onSearchValue, onExcludeValue, onExcludeSource, pinned, onPin, onFollow, onEventId }: Props) {
+export function DetailPanel({ entry: sel, group: g, kind, onClose, onPrev, onNext, onContext, onSource, onSimilar, onCopy, onSearchValue, onExcludeValue, onExcludeSource, pinned, onPin, note, onNote, onFollow, onEventId }: Props) {
   const { prefs, t } = usePrefs();
   const L = prefs.lang;
   const isWinStructured = !!sel.win && !!sel.fields && 'System' in sel.fields;
@@ -99,7 +102,7 @@ export function DetailPanel({ entry: sel, group: g, kind, onClose, onPrev, onNex
     [t.detail.win.provider, sel.win.provider],
     [t.detail.win.channel, chan],
     [t.detail.win.computer, str(sys.Computer)],
-    [t.detail.win.user, str(sys.UserID)],
+    [t.detail.win.user, str(sys.UserID) + (winValueLabel('UserID', str(sys.UserID), L) ? ' — ' + winValueLabel('UserID', str(sys.UserID), L) : '')],
     [t.detail.win.process, sys.ProcessID ? str(sys.ProcessID) + (sys.ThreadID ? ' / ' + str(sys.ThreadID) : '') : ''],
     [t.detail.win.task, str(sys.Task) && str(sys.Task) !== '0' ? str(sys.Task) : ''],
     [t.detail.win.keywords, audit || (kw && kw !== '0x8000000000000000' ? str(sys.Keywords) : '')],
@@ -139,6 +142,13 @@ export function DetailPanel({ entry: sel, group: g, kind, onClose, onPrev, onNex
           <button className="btn btn-sm" type="button" onClick={onCopy}><IconCopy size={15} />{t.detail.copy}</button>
         </div>
 
+        {pinned && (
+          <label className="section note">
+            <span className="lbl">{t.detail.note}</span>
+            <textarea className="field" rows={2} value={note} onChange={(e) => onNote(e.target.value)} placeholder={t.detail.notePlaceholder} maxLength={2000} />
+          </label>
+        )}
+
         {g && g.count > 1 && (
           <div className="groupnote">
             {t.detail.occurrences(fmtNum(g.count), g.first !== null ? fmtFull(g.first, sel.timeOnly) : null, g.last !== null ? fmtFull(g.last, sel.timeOnly) : null)}
@@ -164,7 +174,7 @@ export function DetailPanel({ entry: sel, group: g, kind, onClose, onPrev, onNex
         {winData.length > 0 && (
           <div className="section">
             <div className="section-head"><span className="lbl">{t.detail.win.data}</span><span style={{ fontSize: 12, color: 'var(--text-3)' }}>{t.detail.fieldsHint}</span></div>
-            <div>{winData.map(([k, v]) => <KvRow key={k} k={k} v={v} note={winValueLabel(k, v, L)} onSearch={onSearchValue} onExclude={onExcludeValue} onFollow={onFollow} />)}</div>
+            <div>{winData.map(([k, v]) => <KvRow key={k} k={k} v={v} note={winValueLabel(k, v, L, sel.win?.id)} onSearch={onSearchValue} onExclude={onExcludeValue} onFollow={onFollow} />)}</div>
           </div>
         )}
 

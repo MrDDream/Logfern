@@ -5,9 +5,10 @@
   try {
     var p = JSON.parse(localStorage.getItem('logfern.ui') || '{}');
     var root = document.documentElement;
-    if (p.theme === 'light' || p.theme === 'dark') root.dataset.theme = p.theme;
+    var light = p.theme === 'light' || (p.theme === 'auto' && window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches);
+    if (p.theme) root.dataset.theme = light ? 'light' : 'dark';
     if (p.lang === 'fr' || p.lang === 'en') root.lang = p.lang;
     var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta && p.theme === 'light') meta.setAttribute('content', '#F4F6F5');
+    if (meta && light) meta.setAttribute('content', '#F4F6F5');
   } catch (e) { /* stockage indisponible : thème sombre par défaut */ }
 })();

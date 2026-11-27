@@ -84,3 +84,65 @@ describe('export structuré', () => {
     expect(out[0].time).toBe('2026-11-27T10:12:03.000Z');
   });
 });
+
+describe('série d’un champ et comparaison', () => {
+  const t0 = Date.UTC(2026, 10, 27, 10, 0, 0);
+  const line = (i: number, ms: number, msg = 'request handled') => JSON.stringify({ time: new Date(t0 + i * 60000).toISOString(), level: 'info', msg, duration_ms: ms, request_id: 1000 + i, status: 200 });
+  const res = parseAll([line(0, 10), line(1, 30), line(2, 200), line(5, 50), line(5, 150), line(9, 20), line(9, 40, 'cache miss'), line(9, 60, 'cache miss')].join('\n'));
+  const k = collectKeys(res.entries);
+
+  it('ne propose que les champs qui mesurent quelque chose', async () => {
+    const { numericFields } = await import('./series');
+    expect(numericFields(res.entries, k)).toEqual(['duration_ms']);
+    // Horodatages et niveaux numériques ne sont pas des mesures ; une durée passe avant un statut
+    const caddy = parseAll(Array.from({ length: 12 }, (_, i) => JSON.stringify({ level: 30, ts: 1795781000 + i, time: 1795781000000 + i, status: [200, 404, 500][i % 3], duration: 0.01 * (i + 1), size: 100 * i })).join('\n'));
+    expect(numericFields(caddy.entries, collectKeys(caddy.entries))).toEqual(['duration', 'size', 'status']);
+  });
+
+  it('agrège par tranche de temps et laisse vides les tranches sans valeur', async () => {
+    const { buildSeries, niceMax } = await import('./series');
+    const s = buildSeries(res.entries, 'duration_ms', res.tMin, res.tMax + 1, 10, 'avg');
+    expect(s.map((p) => p.value)).toEqual([10, 30, 200, null, null, 100, null, null, null, 40]);
+    expect(s[5].count).toBe(2);
+    expect(buildSeries(res.entries, 'duration_ms', res.tMin, res.tMax + 1, 10, 'max')[5].value).toBe(150);
+    expect(buildSeries(res.entries, 'duration_ms', res.tMin, res.tMax + 1, 10, 'count')[9].value).toBe(3);
+    expect([0.3, 7, 12, 180, 2000].map(niceMax)).toEqual([0.5, 10, 20, 200, 2000]);
+  });
+
+  it('compare une période à celle qui la précède', async () => {
+    const { comparePeriods } = await import('./series');
+    const c = comparePeriods(res.entries, [t0 + 5 * 60000, t0 + 10 * 60000], res.tMin)!;
+    expect([c.totalBefore, c.totalAfter]).toEqual([3, 5]);
+    expect(c.up.map((x) => [x.text, x.before, x.after])).toEqual([['cache miss', 0, 2]]);
+    expect(c.down).toEqual([]);
+    // Rien avant le début du fichier : pas de comparaison
+    expect(comparePeriods(res.entries, [t0, t0 + 5 * 60000], res.tMin)).toBeNull();
+  });
+});
+
+describe('format de ligne personnalisé', () => {
+  const text = ['api-1 | 2026-11-27 10:00:00 | ERROR | disk full code=28', 'api-2 | 2026-11-27 10:00:05 | info | ok', 'ligne libre sans format'].join('\n');
+
+  it('extrait date, niveau, source, message et champs supplémentaires', async () => {
+    const { applyFormat, compileFormat, matchRate, parseWith } = await import('./customFormat');
+    const { toLoadedData } = await import('./load');
+    const c = compileFormat(String.raw`^(?<source>[^|]+?) \| (?<time>[^|]+?) \| (?<level>\w+) \| (?<message>.*?)(?: code=(?<code>\d+))?$`);
+    if (!('re' in c)) throw new Error('motif invalide');
+    expect(parseWith(c.re, 'api-1 | 2026-11-27 10:00:00 | ERROR | disk full code=28')).toMatchObject({ level: 'error', source: 'api-1', msg: 'disk full', fields: { code: '28' } });
+    const before = parseAll(text);
+    expect(before.entries[0].source).toBeNull();
+    const data = toLoadedData(before, 'x.log', text.length, null, null);
+    expect(matchRate(c.re, data.entries)).toBeCloseTo(2 / 3);
+    const after = applyFormat(data, c.re);
+    expect(after.entries.map((e) => [e.lv, e.source, e.msg])).toEqual([['error', 'api-1', 'disk full'], ['info', 'api-2', 'ok'], ['none', null, 'ligne libre sans format']]);
+    expect(after.entries[0].time).not.toBeNull();
+    expect(after.sources.map((s) => s.value).sort()).toEqual(['api-1', 'api-2']);
+  });
+
+  it('refuse un motif invalide ou sans groupe nommé utile', async () => {
+    const { compileFormat } = await import('./customFormat');
+    expect(compileFormat('(')).toHaveProperty('error');
+    expect(compileFormat('^(\\S+) (.*)$')).toEqual({ error: 'groups' });
+    expect(compileFormat('^(?<message>.*)$')).toHaveProperty('re');
+  });
+});
