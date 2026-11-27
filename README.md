@@ -27,6 +27,13 @@
 
 ---
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/viewer-dark.png">
+    <img src="docs/screenshots/viewer-light.png" alt="The logfern viewer: level filters, timeline, log lines and the details panel with a diagnosis">
+  </picture>
+</p>
+
 Drop a log file on the page: logfern detects the format, colours the levels, merges repeated messages,
 draws a timeline you can select, and explains the errors it recognises with concrete things to check.
 
@@ -70,6 +77,14 @@ draws a timeline you can select, and explains the errors it recognises with conc
 | `source:nginx` · `-source:cron` | filter or exclude a source |
 | `status:>=500` · `method:POST` | any field of the file (`:` contains, `:=` equals, `>` `>=` `<` `<=` compare) |
 | `file:app.log` | one file, in the merged view |
+
+## Screenshots
+
+| Home | Detected issues |
+| --- | --- |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/home-dark.png"><img src="docs/screenshots/home-light.png" alt="Home page with the drop zone and sample files"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/diagnosis-dark.png"><img src="docs/screenshots/diagnosis-light.png" alt="Diagnose panel listing the issues found in the file"></picture> |
+
+Regenerate them with `npm run screenshots` (they are also produced by each CI run).
 
 ## Keyboard shortcuts
 

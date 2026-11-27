@@ -20,6 +20,13 @@
 
 ---
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/viewer-dark.png">
+    <img src="docs/screenshots/viewer-light.png" alt="Le lecteur logfern : filtres de niveau, frise temporelle, lignes de log et panneau de détail avec un diagnostic">
+  </picture>
+</p>
+
 Déposez un fichier de log sur la page : logfern reconnaît le format, colore les niveaux, fusionne les
 messages répétés, trace une frise temporelle sélectionnable et explique les erreurs qu’il connaît,
 avec des vérifications concrètes. L’interface est en anglais par défaut ; choisissez le français avec
@@ -65,6 +72,14 @@ le drapeau en haut à droite.
 | `source:nginx` · `-source:cron` | filtrer ou exclure une source |
 | `status:>=500` · `method:POST` | tout champ du fichier (`:` contient, `:=` égal, `>` `>=` `<` `<=` comparent) |
 | `file:app.log` | un fichier, dans la vue fusionnée |
+
+## Captures d’écran
+
+| Accueil | Problèmes détectés |
+| --- | --- |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/home-dark.png"><img src="docs/screenshots/home-light.png" alt="Page d’accueil avec la zone de dépôt et les exemples"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/diagnosis-dark.png"><img src="docs/screenshots/diagnosis-light.png" alt="Panneau Diagnostic listant les problèmes trouvés dans le fichier"></picture> |
+
+Régénérez-les avec `npm run screenshots` (chaque passage de la CI les produit aussi).
 
 ## Raccourcis clavier
 
