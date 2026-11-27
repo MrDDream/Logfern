@@ -31,6 +31,8 @@ interface Props {
   pinned: boolean;
   onPin: () => void;
   onFollow: (id: string) => void;
+  /** Ne garder que les événements Windows de cet ID. */
+  onEventId: (id: string) => void;
 }
 
 /** Trace de pile : les suites de lignes de bibliothèques sont repliées, le code de l'application reste visible. */
@@ -73,7 +75,7 @@ function KvRow({ k, v, kind = 'str', depth = 0, note, onSearch, onExclude, onFol
   );
 }
 
-export function DetailPanel({ entry: sel, group: g, kind, onClose, onPrev, onNext, onContext, onSource, onSimilar, onCopy, onSearchValue, onExcludeValue, onExcludeSource, pinned, onPin, onFollow }: Props) {
+export function DetailPanel({ entry: sel, group: g, kind, onClose, onPrev, onNext, onContext, onSource, onSimilar, onCopy, onSearchValue, onExcludeValue, onExcludeSource, pinned, onPin, onFollow, onEventId }: Props) {
   const { prefs, t } = usePrefs();
   const L = prefs.lang;
   const isWinStructured = !!sel.win && !!sel.fields && 'System' in sel.fields;
@@ -130,6 +132,7 @@ export function DetailPanel({ entry: sel, group: g, kind, onClose, onPrev, onNex
 
         <div className="actions">
           <button className="btn btn-sm" type="button" onClick={onContext}><IconContext size={15} />{t.detail.showContext}</button>
+          {sel.win && sel.win.id && <button className="btn btn-sm" type="button" onClick={() => onEventId(sel.win!.id)} title={t.viewer.filterEventId}><IconFilter size={15} />ID {sel.win.id}</button>}
           {sel.source && <button className="btn btn-sm" type="button" onClick={onSource}><IconFilter size={15} />{t.detail.thisSource}</button>}
           {sel.source && <button className="btn btn-sm" type="button" onClick={onExcludeSource}><IconMinus size={15} />{t.detail.excludeSource}</button>}
           <button className="btn btn-sm" type="button" onClick={onSimilar}><IconSearch size={15} />{t.detail.similar}</button>

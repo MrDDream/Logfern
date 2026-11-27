@@ -7,7 +7,8 @@ import { diagnoseAll } from './diagnose';
 import { toLoadedData } from './load';
 import { makeSample } from './samples';
 import { en } from '../i18n/en';
-import { fmtClock, fmtDelta, parseTimeInput, setFormatTz, toTimeInput } from './format';
+import { matchWhen } from './view';
+import { fmtClock, fmtClockOfDay, fmtDay, parseClock, parseDay, toDateInput, fmtDelta, parseTimeInput, setFormatTz, toTimeInput } from './format';
 
 const E = parseAll([
   '192.0.2.7 - - [27/Nov/2026:10:12:03 +0000] "GET /api/users HTTP/1.1" 200 512 "-" "curl/8.5.0"',
@@ -91,5 +92,51 @@ describe('heures', () => {
     expect(fmtDelta(120)).toBe('+120 ms');
     expect(fmtDelta(3400)).toBe('+3.4 s');
     expect(fmtDelta(125000)).toBe('+2 min 05 s');
+  });
+});
+
+describe('filtre par jours et par heures', () => {
+  const at = (d: number, h: number, m = 0, s2 = 0) => Date.UTC(2026, 10, d, h, m, s2);
+  const none = { dayFrom: null, dayTo: null, timeFrom: null, timeTo: null };
+
+  it('lit les heures saisies en 24 h et les jours', () => {
+    expect(parseClock('14')).toBe(14 * 3600);
+    expect(parseClock('14:05')).toBe(14 * 3600 + 300);
+    expect(parseClock('14h05')).toBe(14 * 3600 + 300);
+    expect(parseClock('8h')).toBe(8 * 3600);
+    expect(parseClock('23:59:59')).toBe(86399);
+    expect(parseClock('24:00')).toBe(86400);
+    expect(parseClock('25')).toBeNull();
+    expect(parseClock('14:60')).toBeNull();
+    expect(parseClock('2 PM')).toBeNull();
+    expect(parseClock('')).toBeNull();
+    expect(fmtClockOfDay(14 * 3600 + 300)).toBe('14:05');
+    expect(parseDay('2026-11-27')).toBe(20261127);
+    expect(parseDay('27/11/2026')).toBeNull();
+    expect(fmtDay(20261127)).toBe('27/11/2026');
+  });
+
+  it('garde un jour, une plage de jours, ou tout ce qui précède / suit', () => {
+    setFormatTz('utc');
+    expect(toDateInput(at(27, 23, 59))).toBe('2026-11-27');
+    const oneDay = { ...none, dayFrom: 20261127, dayTo: 20261127 };
+    expect([at(26, 23, 59, 59), at(27, 0), at(27, 23, 59, 59), at(28, 0)].map((ms) => matchWhen(oneDay, ms))).toEqual([false, true, true, false]);
+    expect(matchWhen({ ...none, dayFrom: 20261127 }, at(30, 5))).toBe(true);
+    expect(matchWhen({ ...none, dayTo: 20261127 }, at(28, 0))).toBe(false);
+    setFormatTz('local');
+  });
+
+  it('garde une plage d’heures chaque jour : entre, avant, après, ou à cheval sur minuit', () => {
+    setFormatTz('utc');
+    const h = (n: number) => n * 3600;
+    const between = { ...none, timeFrom: h(8), timeTo: h(18) };
+    expect([at(27, 7, 59, 59), at(27, 8), at(28, 17, 59, 59), at(28, 18)].map((ms) => matchWhen(between, ms))).toEqual([false, true, true, false]);
+    expect([at(27, 3), at(27, 6)].map((ms) => matchWhen({ ...none, timeTo: h(6) }, ms))).toEqual([true, false]);
+    expect([at(27, 21, 59), at(27, 22)].map((ms) => matchWhen({ ...none, timeFrom: h(22) }, ms))).toEqual([false, true]);
+    const night = { ...none, timeFrom: h(22), timeTo: h(6) };
+    expect([at(27, 23), at(28, 2), at(28, 6), at(28, 12)].map((ms) => matchWhen(night, ms))).toEqual([true, true, false, false]);
+    // Jours et heures se combinent
+    expect(matchWhen({ dayFrom: 20261127, dayTo: 20261127, timeFrom: h(8), timeTo: h(18) }, at(28, 9))).toBe(false);
+    setFormatTz('local');
   });
 });

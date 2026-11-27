@@ -16,13 +16,16 @@ import type { LoadedData, Notice } from '../lib/load';
 import { highlight } from '../lib/parse';
 import { displayMsg } from '../lib/display';
 import { diagnose, type Issue } from '../lib/diagnose';
-import { dayKey, escapeRe, fmtAxis, fmtClock, fmtClockD, fmtDelta, fmtDuration, fmtFull, fmtNum, parseTimeInput, toTimeInput } from '../lib/format';
+import { dayKey, escapeRe, fmtClockOfDay, fmtDay, parseClock, parseDay, toDateInput, fmtAxis, fmtClock, fmtClockD, fmtDelta, fmtDuration, fmtFull, fmtNum, parseTimeInput, toTimeInput } from '../lib/format';
 import { collectKeys, quote } from '../lib/query';
 import { suggest, type Suggestion } from '../lib/suggest';
 import { toCsv, toJson } from '../lib/export';
 import { savedActions, useSaved } from '../saved';
 import type { ViewerState } from '../lib/recent';
 import { SavedPanel } from './SavedPanel';
+import { NO_WHEN, WhenFilter, type WhenInput } from './WhenFilter';
+import { EventIdFilter, type EventIdOption } from './EventIdFilter';
+import { winEventLabel } from '../lib/winEvents';
 import { computeStats } from '../lib/stats';
 import { buildReport } from '../lib/report';
 import { findIncidents, newInPeriod, rareMessages } from '../lib/incidents';
@@ -137,6 +140,25 @@ export function Viewer({ data, issues: issuesJob, active, actionsEl, initial, on
   const [onlyPins, setOnlyPins] = useState(false);
   // Identifiant suivi de ligne en ligne (requête, session, LogonId…)
   const [follow, setFollow] = useState<string | null>(null);
+  // Filtre par ID d'événement (journaux Windows) : ID présents, les plus fréquents d'abord
+  const [eventIds, setEventIds] = useState<ReadonlySet<string>>(() => new Set());
+  const eventOptions = useMemo<EventIdOption[]>(() => {
+    if (!data.fmt.windows) return [];
+    const m = new Map<string, { count: number; provider: string }>();
+    for (const e of E) {
+      if (!e.win || !e.win.id) continue;
+      const x = m.get(e.win.id);
+      if (x) x.count++; else m.set(e.win.id, { count: 1, provider: e.win.provider });
+    }
+    return [...m.entries()].sort((a, b) => b[1].count - a[1].count || +a[0] - +b[0])
+      .map(([id, x]) => ({ id, count: x.count, label: winEventLabel(id, x.provider, L) }));
+  }, [E, data.fmt.windows, L]);
+  // Filtre par jours et par heures du jour (valeurs telles que saisies)
+  const [whenInput, setWhenInput] = useState<WhenInput>(NO_WHEN);
+  const when = useMemo(() => {
+    const w = { dayFrom: parseDay(whenInput.dayFrom), dayTo: parseDay(whenInput.dayTo), timeFrom: parseClock(whenInput.timeFrom), timeTo: parseClock(whenInput.timeTo) };
+    return w.dayFrom === null && w.dayTo === null && w.timeFrom === null && w.timeTo === null ? null : w;
+  }, [whenInput]);
   const help = usePopover<HTMLDivElement>();
   const exportMenu = usePopover<HTMLDivElement>();
   const saved = useSaved();
@@ -188,8 +210,8 @@ export function Viewer({ data, issues: issuesJob, active, actionsEl, initial, on
   }, [queryInput]);
 
   const view = useMemo(
-    () => computeView(E, hMin, hMax, { query, regex, levels, source, range: range ? range.t : zoom, group, newest, issue: issue ? issue.ids : null, lang: L, keys, pins: onlyPins ? pins : null, follow }),
-    [E, hMin, hMax, zoom, query, regex, levels, source, range, group, newest, issue, L, keys, pins, onlyPins, follow],
+    () => computeView(E, hMin, hMax, { query, regex, levels, source, range: range ? range.t : zoom, group, newest, issue: issue ? issue.ids : null, lang: L, keys, pins: onlyPins ? pins : null, follow, when, eventIds: eventIds.size ? eventIds : null }),
+    [E, hMin, hMax, zoom, query, regex, levels, source, range, group, newest, issue, L, keys, pins, onlyPins, follow, when, eventIds, ui.tz],
   );
   const suggestions = useMemo<Suggestion[]>(() => {
     if (!sugOpen) return [];
@@ -239,7 +261,7 @@ export function Viewer({ data, issues: issuesJob, active, actionsEl, initial, on
   };
   const changeLevels = (lv: Record<LevelKey, boolean>) => { setLevels(lv); resetPage(); setContextId(null); };
   const resetFilters = () => {
-    setQueryInput(''); setQuery(''); setSource(''); setRange(null); setZoom(null); setLevels(ALL_LEVELS()); setIssueId(null); setOnlyPins(false); setFollow(null); resetPage(); setContextId(null);
+    setQueryInput(''); setQuery(''); setSource(''); setRange(null); setZoom(null); setLevels(ALL_LEVELS()); setIssueId(null); setOnlyPins(false); setFollow(null); setWhenInput(NO_WHEN); setEventIds(new Set()); resetPage(); setContextId(null);
   };
   const togglePref = (k: 'group' | 'newest' | 'wrap', cur: boolean, set: (v: boolean) => void) => { set(!cur); savePref(k, !cur); resetPage(); };
 
@@ -445,6 +467,17 @@ export function Viewer({ data, issues: issuesJob, active, actionsEl, initial, on
   if (source) pills.push({ key: 's', label: V.pill.source, value: source, aria: V.removeSource, clear: () => { setSource(''); resetPage(); } });
   if (period) pills.push({ key: 'p', label: V.pill.period, value: fmtAxis(period[0], period[1] - period[0]) + ' → ' + fmtAxis(period[1], period[1] - period[0]), aria: V.removePeriod, clear: () => { setRange(null); setZoom(null); resetPage(); } });
   if (!allLevels) pills.push({ key: 'l', label: V.pill.levels, value: LEVELS.filter((l) => levels[l] && (data.lvTotals[l] || 0) > 0).map((l) => t.levels[l]).join(', '), aria: V.removeLevels, clear: () => changeLevels(ALL_LEVELS()) });
+  if (eventIds.size) pills.push({ key: 'e', label: V.pill.eventId, value: [...eventIds].sort((a, b) => +a - +b).join(', '), aria: V.removeEventIds, clear: () => { setEventIds(new Set()); resetPage(); } });
+  if (when && (when.dayFrom !== null || when.dayTo !== null)) {
+    const a = when.dayFrom !== null ? fmtDay(when.dayFrom) : '…';
+    const b = when.dayTo !== null ? fmtDay(when.dayTo) : '…';
+    pills.push({ key: 'd', label: V.pill.days, value: a === b ? a : a + ' → ' + b, aria: V.removeDays, clear: () => { setWhenInput({ ...whenInput, dayFrom: '', dayTo: '' }); resetPage(); } });
+  }
+  if (when && (when.timeFrom !== null || when.timeTo !== null)) {
+    const value = when.timeFrom !== null && when.timeTo !== null ? fmtClockOfDay(when.timeFrom) + ' → ' + fmtClockOfDay(when.timeTo)
+      : when.timeFrom !== null ? V.hoursAfter(fmtClockOfDay(when.timeFrom)) : V.hoursBefore(fmtClockOfDay(when.timeTo!));
+    pills.push({ key: 'h', label: V.pill.hours, value, aria: V.removeHours, clear: () => { setWhenInput({ ...whenInput, timeFrom: '', timeTo: '' }); resetPage(); } });
+  }
   if (issue) pills.push({ key: 'i', label: V.pill.issue, value: issue.rule.title[L], aria: V.removeIssue, clear: () => { setIssueId(null); resetPage(); } });
 
   const shown = view.filtered.length;
@@ -479,7 +512,7 @@ export function Viewer({ data, issues: issuesJob, active, actionsEl, initial, on
         {data.notice && <div role="status" className="panel notice">{noticeText(data.notice, t)}</div>}
 
         <div className="toolbar">
-          <div className="searchbox" style={{ flex: '1 1 340px', minWidth: 0 }}>
+          <div className="searchbox" style={{ flex: '1 1 240px', minWidth: 0 }}>
             <IconSearch size={18} />
             <label className="sr" htmlFor={uid + 'q'}>{V.searchLabel}</label>
             <input id={uid + 'q'} ref={searchEl} className="bare mono" type="text" autoComplete="off" spellCheck={false}
@@ -542,7 +575,7 @@ export function Viewer({ data, issues: issuesJob, active, actionsEl, initial, on
               )}
             </div>
           </div>
-          <div className="searchbox" style={{ flex: '0 1 230px', minWidth: 150 }}>
+          <div className="searchbox" style={{ flex: '0 1 190px', minWidth: 140 }}>
             <IconSource />
             <label className="sr" htmlFor={uid + 'src'}>{V.sourceLabel}</label>
             <input id={uid + 'src'} className="bare mono" type="text" list={uid + 'srcs'} autoComplete="off" spellCheck={false} placeholder={V.sourcePlaceholder}
@@ -551,6 +584,9 @@ export function Viewer({ data, issues: issuesJob, active, actionsEl, initial, on
               {data.sources.map((so) => <option key={so.value} value={so.value}>{so.value + ' (' + fmtNum(so.count) + ')'}</option>)}
             </datalist>
           </div>
+          {eventOptions.length > 0 && (
+            <EventIdFilter options={eventOptions} selected={eventIds} onChange={(ids) => { setEventIds(ids); resetPage(); setContextId(null); }} />
+          )}
           <div className="seg" role="group" aria-label={V.display}>
             <button className="sbtn" type="button" aria-pressed={group} onClick={() => togglePref('group', group, setGroup)} aria-label={V.group} title={V.groupTitle}>
               <IconGroup /><span className="wide">{V.group}</span>
@@ -614,6 +650,10 @@ export function Viewer({ data, issues: issuesJob, active, actionsEl, initial, on
           {zoom && !range && <button className="btn btn-sm" type="button" onClick={() => { setZoom(null); resetPage(); }}>{V.histReset}</button>}
           {pills.length > 1 && <button className="btn btn-ghost btn-sm" type="button" onClick={resetFilters}>{V.clearAll}</button>}
           <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            {span > 0 && (
+              <WhenFilter key={ui.tz} value={whenInput} multiDay={multiDay} minDay={toDateInput(data.tMin)} maxDay={toDateInput(data.tMax)}
+                onChange={(v) => { setWhenInput(v); resetPage(); setContextId(null); }} />
+            )}
             {span > 0 && (
               <label className="goto hide-sm" title={V.gotoTime}>
                 <IconClock size={14} /><span className="sr">{V.gotoTime}</span>
@@ -764,6 +804,7 @@ export function Viewer({ data, issues: issuesJob, active, actionsEl, initial, on
                       pinned={pins.has(sel.id)}
                       onPin={() => togglePin(sel.id)}
                       onFollow={(id) => { setFollow(id); resetPage(); setContextId(null); }}
+                      onEventId={(id) => { setEventIds(new Set([id])); resetPage(); setContextId(null); say(V.toast.eventId(id)); }}
                     />
                   )}
               </aside>

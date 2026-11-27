@@ -324,6 +324,72 @@ describe('App', () => {
     await waitFor(() => expect(rows(container).length).toBeGreaterThan(100));
   });
 
+  it('filtre par jour, par plage d’heures et par ID d’événement Windows', async () => {
+    const { container } = renderApp();
+    // Affichage en UTC pour des heures indépendantes du poste
+    localStorage.setItem('logfern.ui', JSON.stringify({ tz: 'utc' }));
+    cleanup();
+    const app = renderApp();
+    const c = app.container;
+    void container;
+    const ev = (id: number, time: string, level: number) =>
+      '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>' + id + '</EventID><Level>' + level + '</Level><TimeCreated SystemTime="' + time + '"/></System><EventData><Data Name="TargetUserName">bob</Data></EventData></Event>';
+    const xml = '<Events>' + [
+      ev(4624, '2026-11-26T09:00:00Z', 4), ev(4625, '2026-11-26T23:30:00Z', 4), ev(4625, '2026-11-27T02:00:00Z', 4),
+      ev(4634, '2026-11-27T10:00:00Z', 4), ev(4625, '2026-11-27T15:00:00Z', 4), ev(4624, '2026-11-28T09:30:00Z', 4),
+    ].join('') + '</Events>';
+    fireEvent.change(c.querySelector('input[type=file]') as HTMLInputElement, { target: { files: [new File([xml], 'sec.xml')] } });
+    await waitFor(() => expect(rows(c)).toHaveLength(6));
+
+    // ID d'événement : liste des ID présents, les plus fréquents d'abord, avec leur libellé
+    fireEvent.click(screen.getByRole('button', { name: /Event ID/ }));
+    const list = screen.getByRole('group', { name: 'Event ID' });
+    expect(Array.from(list.querySelectorAll('.eventid-row')).map((r) => r.textContent)).toEqual(['4625Failed logon3', '4624Successful logon2', '4634Logoff1']);
+    fireEvent.click(list.querySelectorAll('input')[0]);
+    expect(rows(c)).toHaveLength(3);
+    fireEvent.click(list.querySelectorAll('input')[2]);
+    expect(rows(c)).toHaveLength(4);
+    expect(screen.getByRole('button', { name: 'Remove the event ID filter' }).textContent).toContain('4625, 4634');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove the event ID filter' }));
+    expect(rows(c)).toHaveLength(6);
+    // Saisie directe de plusieurs numéros
+    fireEvent.change(screen.getByLabelText('ID or name, e.g. 4625, 4776'), { target: { value: '4624 4634 9999' } });
+    fireEvent.keyDown(screen.getByLabelText('ID or name, e.g. 4625, 4776'), { key: 'Enter' });
+    expect(rows(c)).toHaveLength(3);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove the event ID filter' }));
+
+    // Un jour : « From » seul sélectionne ce jour
+    fireEvent.click(screen.getByRole('button', { name: /Days and hours/ }));
+    const days = screen.getByRole('group', { name: 'Days' });
+    fireEvent.change(days.querySelectorAll('input')[0], { target: { value: '2026-11-27' } });
+    expect(rows(c)).toHaveLength(3);
+    expect(screen.getByRole('button', { name: 'Remove the day filter' }).textContent).toContain('27/11/2026');
+    // Entre deux jours
+    fireEvent.change(days.querySelectorAll('input')[1], { target: { value: '2026-11-28' } });
+    expect(rows(c)).toHaveLength(4);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove the day filter' }));
+    expect(rows(c)).toHaveLength(6);
+
+    // Heures : entre deux heures, puis avant, puis après, puis à cheval sur minuit
+    const hours = screen.getByRole('group', { name: 'Hours (24 h)' });
+    const [from, to] = Array.from(hours.querySelectorAll('input'));
+    const type = (el: HTMLInputElement, v: string) => { fireEvent.change(el, { target: { value: v } }); fireEvent.blur(el); };
+    type(from, '9'); type(to, '16h');
+    expect(rows(c)).toHaveLength(4);
+    expect(screen.getByRole('button', { name: 'Remove the hour filter' }).textContent).toContain('09:00 → 16:00');
+    type(from, '');
+    expect(rows(c)).toHaveLength(5); // avant 16:00
+    expect(screen.getByRole('button', { name: 'Remove the hour filter' }).textContent).toContain('before 16:00');
+    type(to, ''); type(from, '15:00');
+    expect(rows(c)).toHaveLength(2); // à partir de 15:00
+    type(from, '23'); type(to, '03:00');
+    expect(rows(c)).toHaveLength(2); // 23:30 et 02:00
+    // Une heure invalide est signalée et n'est pas appliquée
+    type(to, '27h');
+    expect(screen.getByRole('alert').textContent).toMatch(/14:30/);
+    expect(rows(c)).toHaveLength(2);
+  });
+
   it('lit l’exemple Windows et le texte collé', async () => {
     const { container } = renderApp();
     fireEvent.click(screen.getByRole('button', { name: /Windows log/ }));

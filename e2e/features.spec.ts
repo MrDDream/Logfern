@@ -165,3 +165,51 @@ test('fichier récent : rouvert depuis l’accueil avec ses filtres', async ({ p
   await page.reload();
   await expect(page.getByRole('region', { name: 'Recent files' })).toContainText('boom');
 });
+
+test('journal Windows : filtre par ID d’événement, par jour et par plage d’heures', async ({ page }) => {
+  await page.getByRole('button', { name: /Windows log/ }).click();
+  await expect(rows(page).first()).toBeVisible();
+  // La barre d'outils tient sur une ligne : le bouton Réglages reste à la hauteur de la recherche
+  const search = (await page.getByRole('combobox', { name: 'Search the logs' }).boundingBox())!;
+  const settings = (await page.getByRole('button', { name: 'Display settings' }).boundingBox())!;
+  expect(Math.abs(settings.y - search.y)).toBeLessThan(12);
+
+  await page.getByRole('button', { name: /Event ID/ }).click();
+  const list = page.getByRole('group', { name: 'Event ID' });
+  await expect(list.locator('.eventid-row').first()).toContainText('7036');
+  await list.locator('.eventid-row', { hasText: '4625' }).locator('input').check();
+  await expect(page.locator('.filters')).toContainText('36 / 420 entries');
+  await expect(rows(page).first()).toContainText('4625');
+  await page.keyboard.press('Escape');
+
+  // Depuis le détail : ne garder que l'ID de l'événement ouvert
+  await page.getByRole('button', { name: 'Remove the event ID filter' }).click();
+  await page.locator('.chip', { hasText: 'Error' }).click();
+  await rows(page).first().click();
+  const id = (await page.getByRole('complementary', { name: 'Entry details' }).getByRole('button', { name: /^ID \d+$/ }).innerText()).replace('ID ', '');
+  await page.getByRole('complementary', { name: 'Entry details' }).getByRole('button', { name: /^ID \d+$/ }).click();
+  await expect(page.getByRole('button', { name: 'Remove the event ID filter' })).toContainText(id);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Clear all' }).click();
+  await expect(page.locator('.filters')).toContainText('420 entries');
+
+  // Plage d'heures saisie en 24 h, puis « avant » en vidant le début
+  await page.getByRole('button', { name: /Days and hours/ }).click();
+  const hours = page.getByRole('group', { name: 'Hours (24 h)' });
+  await hours.getByLabel('From').fill('8h');
+  await hours.getByLabel('To').fill('18:00');
+  await hours.getByLabel('To').blur();
+  await expect(page.getByRole('button', { name: 'Remove the hour filter' })).toContainText('08:00 → 18:00');
+  const between = await page.locator('.filters').innerText();
+  expect(between).toMatch(/\d+ \/ 420 entries/);
+  await hours.getByLabel('From').fill('');
+  await hours.getByLabel('From').blur();
+  await expect(page.getByRole('button', { name: 'Remove the hour filter' })).toContainText('before 18:00');
+
+  // Un seul jour : choisir « From » suffit
+  const days = page.getByRole('group', { name: 'Days' });
+  const first = await days.getByLabel('From').getAttribute('min');
+  await days.getByLabel('From').fill(first!);
+  await expect(days.getByLabel('To')).toHaveValue(first!);
+  await expect(page.getByRole('button', { name: 'Remove the day filter' })).toBeVisible();
+});

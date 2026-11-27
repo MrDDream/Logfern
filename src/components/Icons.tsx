@@ -49,3 +49,4 @@ export const IconChart = icon(<path d="M4 20V10M10 20V4M16 20v-7M21 20H3" />);
 export const IconBookmark = icon(<path d="M6 4h12v17l-6-4-6 4z" />);
 export const IconHistory = icon(<><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 4v4h4M12 8v4l3 2" /></>);
 export const IconRoute = icon(<><circle cx="6" cy="18" r="2.5" /><circle cx="18" cy="6" r="2.5" /><path d="M8.5 18H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h6.5" /></>);
+export const IconCalendar = icon(<><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M3 10h18M8 3v4M16 3v4" /></>);

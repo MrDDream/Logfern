@@ -1,7 +1,7 @@
 // Vue filtrée : recherche, niveaux, source, période, regroupement et histogramme.
 
 import { groupKey } from './parse';
-import type { Lang } from './format';
+import { dayAndSecond, type Lang } from './format';
 import { displayMsg } from './display';
 import { matchQuery, parseQuery } from './query';
 import { LEVELS, type LevelKey, type LogEntry } from './types';
@@ -28,6 +28,30 @@ export interface Filters {
   pins: ReadonlySet<number> | null;
   /** Identifiant suivi : seules les entrées qui le contiennent sont gardées (null = pas de suivi). */
   follow: string | null;
+  /** Jours et heures du jour à garder (null = pas de filtre). */
+  when: WhenFilter | null;
+  /** ID d'événements Windows à garder (null = pas de filtre). */
+  eventIds: ReadonlySet<string> | null;
+}
+
+/**
+ * Filtre de date et d'heure, dans le fuseau d'affichage. Chaque borne est facultative :
+ * - `dayFrom` / `dayTo` : jours AAAAMMJJ, bornes incluses (un seul jour = deux bornes égales) ;
+ * - `timeFrom` / `timeTo` : secondes dans la journée, appliquées à chaque jour. `timeFrom` seul = « après »,
+ *   `timeTo` seul = « avant » ; si `timeFrom` dépasse `timeTo`, la plage enjambe minuit (22:00 → 06:00).
+ */
+export interface WhenFilter { dayFrom: number | null; dayTo: number | null; timeFrom: number | null; timeTo: number | null }
+
+/** Vrai si l'instant satisfait le filtre de date et d'heure. */
+export function matchWhen(w: WhenFilter, ms: number): boolean {
+  const [day, sec] = dayAndSecond(ms);
+  if (w.dayFrom !== null && day < w.dayFrom) return false;
+  if (w.dayTo !== null && day > w.dayTo) return false;
+  const { timeFrom: a, timeTo: b } = w;
+  if (a !== null && b !== null) return a <= b ? sec >= a && sec < b : sec >= a || sec < b;
+  if (a !== null) return sec >= a;
+  if (b !== null) return sec < b;
+  return true;
 }
 
 export interface GroupInfo { e: LogEntry; count: number; first: number | null; last: number | null }
@@ -77,6 +101,9 @@ export function computeView(entries: LogEntry[], tMin: number, tMax: number, f: 
     if (f.issue && !f.issue.has(e.id)) continue;
     if (f.pins && !f.pins.has(e.id)) continue;
     if (f.follow && !e.raw.includes(f.follow)) continue;
+    if (f.eventIds && !(e.win && f.eventIds.has(e.win.id))) continue;
+    // Une entrée sans horodatage ne peut pas satisfaire un filtre de date ou d'heure
+    if (f.when && (e.time === null || !matchWhen(f.when, e.time))) continue;
     if (re && !re.test(e.raw) && !re.test(e.msg) && !(e.win && !e.full && re.test(displayMsg(e, f.lang)))) continue;
     if (q && !matchQuery(q, e, f.lang)) continue;
     const inRange = !f.range || (e.time !== null && e.time >= f.range[0] && e.time < f.range[1]);

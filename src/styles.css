@@ -516,3 +516,26 @@ details > summary { cursor: pointer; padding: 6px 0; }
 .fv-x.follow:hover { color: var(--accent); }
 
 .toast.update { display: flex; align-items: center; gap: 14px; left: auto; right: 24px; transform: none; }
+
+/* Filtre « Jours et heures » */
+.when-btn { min-height: 32px; }
+.popover.when { width: 340px; max-width: calc(100vw - 24px); }
+.popover.when fieldset { margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.popover.when legend { padding: 0; margin-bottom: 8px; }
+.when-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.when-field { display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; color: var(--text-2); min-width: 0; }
+.when-field .field { height: 38px; width: 100%; font-size: 13.5px; color-scheme: inherit; }
+.when-field .field[aria-invalid="true"] { border-color: var(--err-text); }
+
+/* Filtre par ID d'événement Windows */
+.eventid-btn { min-height: 42px; gap: 7px; }
+.eventid-btn > .mono { font-weight: 700; font-size: 12.5px; color: var(--accent); }
+.popover.eventids { width: 400px; max-width: calc(100vw - 24px); left: 0; right: auto; gap: 10px; }
+.popover.eventids .field { height: 38px; font-size: 13px; }
+.eventid-list { display: flex; flex-direction: column; max-height: 320px; overflow: auto; margin: 0 -6px; }
+.eventid-row { display: grid; grid-template-columns: 18px 56px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 34px; padding: 3px 6px; border-radius: 7px; cursor: pointer; font-size: 13px; }
+.eventid-row:hover { background: var(--hover); }
+.eventid-row input { width: 17px; height: 17px; accent-color: var(--accent); margin: 0; }
+.eventid-row .id { color: var(--text-strong); font-weight: 600; }
+.eventid-row .name { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.eventid-row .count { color: var(--text-3); font-variant-numeric: tabular-nums; }

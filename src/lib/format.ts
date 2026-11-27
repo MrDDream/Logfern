@@ -43,6 +43,47 @@ export function dayKey(ms: number): number {
   return p.y * 10000 + p.mo * 100 + p.d;
 }
 
+/** Jour (AAAAMMJJ) et seconde dans la journée d'un instant, dans le fuseau d'affichage. */
+export function dayAndSecond(ms: number): [number, number] {
+  const p = parts(ms);
+  return [p.y * 10000 + p.mo * 100 + p.d, p.h * 3600 + p.mi * 60 + p.s];
+}
+
+/** Valeur d'un champ `date` (AAAA-MM-JJ) pour un instant, dans le fuseau d'affichage. */
+export function toDateInput(ms: number): string {
+  const p = parts(ms);
+  return p.y + '-' + pad(p.mo) + '-' + pad(p.d);
+}
+
+/** Jour (AAAAMMJJ) d'un champ `date` ; null si la valeur est vide ou invalide. */
+export function parseDay(value: string): number | null {
+  const m = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? +m[1] * 10000 + +m[2] * 100 + +m[3] : null;
+}
+
+/** Jour AAAAMMJJ affiché en JJ/MM/AAAA. */
+export function fmtDay(day: number): string {
+  return pad(day % 100) + '/' + pad(Math.floor(day / 100) % 100) + '/' + Math.floor(day / 10000);
+}
+
+/**
+ * Heure du jour saisie à la main, en secondes : « 14 », « 14:05 », « 14h05 », « 14:05:30 ».
+ * Renvoie null si le texte est vide ou n'est pas une heure valide sur 24 h.
+ */
+export function parseClock(text: string): number | null {
+  const m = text.trim().match(/^(\d{1,2})(?:\s*[:hH]\s*(\d{2})?(?::(\d{2}))?)?$/);
+  if (!m) return null;
+  const h = +m[1], mi = +(m[2] || 0), s = +(m[3] || 0);
+  if (h > 24 || mi > 59 || s > 59 || (h === 24 && (mi || s))) return null;
+  return h * 3600 + mi * 60 + s;
+}
+
+/** Seconde du jour affichée en HH:MM (ou HH:MM:SS si elle n'est pas ronde). */
+export function fmtClockOfDay(sec: number): string {
+  const h = Math.floor(sec / 3600), mi = Math.floor((sec % 3600) / 60), s = sec % 60;
+  return pad(h) + ':' + pad(mi) + (s ? ':' + pad(s) : '');
+}
+
 export function fmtClock(ms: number): string {
   const p = parts(ms);
   return pad(p.h) + ':' + pad(p.mi) + ':' + pad(p.s) + '.' + pad(p.ms, 3);
