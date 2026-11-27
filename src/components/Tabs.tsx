@@ -4,10 +4,14 @@ import { useEffect, useRef, type ChangeEvent, type KeyboardEvent } from 'react';
 import { usePrefs } from '../prefs';
 import { fmtNum, fmtSize } from '../lib/format';
 import type { LoadedData } from '../lib/load';
+import type { Issue } from '../lib/diagnose';
 import type { Format } from '../lib/types';
 import { IconClose } from './Icons';
 
-export interface Tab { id: number; data: LoadedData }
+export interface Tab { id: number; data: LoadedData; issues: Promise<Issue[]> }
+
+/** Identifiant de l'onglet « Tous les fichiers » (vue fusionnée). */
+export const MERGED_TAB = -1;
 
 interface Props {
   tabs: Tab[];
@@ -44,12 +48,20 @@ export function Tabs({ tabs, activeId, onSelect, onClose, onOpen }: Props) {
     e.preventDefault();
     e.stopPropagation();
     onSelect(tabs[j].id);
-    strip.current?.querySelectorAll<HTMLElement>('[role="tab"]')[j]?.focus();
+    strip.current?.querySelectorAll<HTMLElement>('.tab:not(.tab-all) [role="tab"]')[j]?.focus();
   };
 
   return (
     <div className="tabs-wrap">
       <div className="tabs" role="tablist" aria-label={t.tabs.aria} ref={strip}>
+        {tabs.length > 1 && (
+          <div className={'tab tab-all' + (activeId === MERGED_TAB ? ' active' : '')}>
+            <button type="button" role="tab" aria-selected={activeId === MERGED_TAB} tabIndex={activeId === MERGED_TAB ? 0 : -1} className="tab-main" onClick={() => onSelect(MERGED_TAB)}>
+              <span className="tab-name">{t.tabs.all}</span>
+              <span className="tab-meta">{t.tabs.allMeta(tabs.length)}</span>
+            </button>
+          </div>
+        )}
         {tabs.map((tab, i) => {
           const d = tab.data;
           const active = tab.id === activeId;

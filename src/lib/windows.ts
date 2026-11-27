@@ -507,13 +507,18 @@ function parseLocalDate(s: string, dmy: boolean): number | null {
   return new Date(+m[3], mon - 1, day, h, +m[5], +(m[6] || 0)).getTime();
 }
 
+/** Vrai si le début du texte ressemble à un export XML de l'Observateur d'événements. */
+export function looksLikeWindowsXml(head: string): boolean {
+  return /<Event[\s>]/.test(head) && /schemas\.microsoft\.com\/win\/2004\/08\/events\/event|<System>/.test(head);
+}
+
 /** Reconnaît un export Windows en texte (XML, JSON PowerShell, CSV/TXT). Renvoie null sinon. */
 export function tryWindowsText(text: string, max: number): WinParse | null {
   const t = text.replace(/^﻿/, '');
   const head = t.slice(0, 4000);
 
   // XML exporté par l'Observateur d'événements
-  if (/<Event[\s>]/.test(head) && /schemas\.microsoft\.com\/win\/2004\/08\/events\/event|<System>/.test(head) && typeof DOMParser !== 'undefined') {
+  if (looksLikeWindowsXml(head) && typeof DOMParser !== 'undefined') {
     const doc = new DOMParser().parseFromString(/^\s*<Events/.test(t) ? t : '<Events>' + t.replace(/<\?xml[^>]*\?>/, '') + '</Events>', 'text/xml');
     const evs = doc.getElementsByTagName('Event');
     const out: ParsedLine[] = [];

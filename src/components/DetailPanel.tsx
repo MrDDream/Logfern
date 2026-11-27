@@ -10,7 +10,7 @@ import { winEventLabel } from '../lib/winEvents';
 import { LV_SHORT, type FileKind, type LogEntry } from '../lib/types';
 import type { GroupInfo } from '../lib/view';
 import { EntryDiagnosis } from './Diagnosis';
-import { IconClose, IconContext, IconCopy, IconDown, IconFilter, IconSearch, IconUp } from './Icons';
+import { IconClose, IconContext, IconCopy, IconDown, IconFilter, IconMinus, IconPin, IconSearch, IconUp } from './Icons';
 
 interface Props {
   entry: LogEntry;
@@ -24,6 +24,10 @@ interface Props {
   onSimilar: () => void;
   onCopy: () => void;
   onSearchValue: (v: string) => void;
+  onExcludeValue: (v: string) => void;
+  onExcludeSource: () => void;
+  pinned: boolean;
+  onPin: () => void;
 }
 
 /** Indentation simple d'un XML sur une ligne (événements Windows). */
@@ -38,19 +42,24 @@ function prettyXml(xml: string): string {
   }).join('\n');
 }
 
-function KvRow({ k, v, kind = 'str', depth = 0, onSearch }: { k: string; v: string; kind?: string; depth?: number; onSearch?: (v: string) => void }) {
+function KvRow({ k, v, kind = 'str', depth = 0, onSearch, onExclude }: { k: string; v: string; kind?: string; depth?: number; onSearch?: (v: string) => void; onExclude?: (v: string) => void }) {
   const { t } = usePrefs();
   return (
     <div className="kv">
       <span className="fk" style={{ paddingLeft: depth * 14 }} title={k}>{k}</span>
       {onSearch && kind !== 'obj'
-        ? <button type="button" className={'fv tv-' + kind} onClick={() => onSearch(v)} title={t.detail.searchValue}>{v}</button>
+        ? (
+          <span className="fv-wrap">
+            <button type="button" className={'fv tv-' + kind} onClick={() => onSearch(v)} title={t.detail.searchValue}>{v}</button>
+            {onExclude && <button type="button" className="fv-x" onClick={() => onExclude(v)} aria-label={t.detail.excludeValue + ' : ' + v} title={t.detail.excludeValue}><IconMinus size={15} /></button>}
+          </span>
+        )
         : <span className={kind === 'obj' ? 'tv-obj' : 'fv tv-' + kind} style={{ cursor: 'default' }}>{v}</span>}
     </div>
   );
 }
 
-export function DetailPanel({ entry: sel, group: g, kind, onClose, onPrev, onNext, onContext, onSource, onSimilar, onCopy, onSearchValue }: Props) {
+export function DetailPanel({ entry: sel, group: g, kind, onClose, onPrev, onNext, onContext, onSource, onSimilar, onCopy, onSearchValue, onExcludeValue, onExcludeSource, pinned, onPin }: Props) {
   const { prefs, t } = usePrefs();
   const L = prefs.lang;
   const isWinStructured = !!sel.win && !!sel.fields && 'System' in sel.fields;
@@ -88,6 +97,7 @@ export function DetailPanel({ entry: sel, group: g, kind, onClose, onPrev, onNex
         <span style={{ flex: 1, minWidth: 0, fontSize: 13.5, color: 'var(--text-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {t.detail.record} {sel.n} · {kind ? t.kinds[kind] : t.formats[sel.format]}{chan ? ' · ' + chan : ''}
         </span>
+        <button className="icon-btn" type="button" aria-pressed={pinned} aria-label={pinned ? t.detail.unpin : t.detail.pin} title={pinned ? t.detail.unpin : t.detail.pin} onClick={onPin} style={pinned ? { color: 'var(--accent)' } : undefined}><IconPin size={18} /></button>
         <button className="icon-btn" type="button" aria-label={t.detail.prev} title={t.detail.prev} onClick={onPrev}><IconUp size={18} /></button>
         <button className="icon-btn" type="button" aria-label={t.detail.next} title={t.detail.next} onClick={onNext}><IconDown size={18} /></button>
         <button className="icon-btn" type="button" aria-label={t.detail.close} title={t.detail.close} onClick={onClose}><IconClose size={18} /></button>
@@ -99,12 +109,14 @@ export function DetailPanel({ entry: sel, group: g, kind, onClose, onPrev, onNex
         <div className="meta">
           <div><span className="lbl">{t.detail.timestamp}</span><span className="v">{sel.time !== null ? fmtFull(sel.time, sel.timeOnly) : t.viewer.noTime}</span></div>
           <div><span className="lbl">{t.detail.level}</span><span className="v">{t.levels[sel.lv]}{sel.levelGuess ? t.detail.guessed : ''}</span></div>
+          {sel.file && <div><span className="lbl">{t.detail.file}</span><span className="v mono" style={{ fontSize: 13.5 }}>{sel.file}</span></div>}
           <div><span className="lbl">{t.detail.source}</span><span className="v mono" style={{ fontSize: 13.5 }}>{sel.source || '—'}</span></div>
         </div>
 
         <div className="actions">
           <button className="btn btn-sm" type="button" onClick={onContext}><IconContext size={15} />{t.detail.showContext}</button>
           {sel.source && <button className="btn btn-sm" type="button" onClick={onSource}><IconFilter size={15} />{t.detail.thisSource}</button>}
+          {sel.source && <button className="btn btn-sm" type="button" onClick={onExcludeSource}><IconMinus size={15} />{t.detail.excludeSource}</button>}
           <button className="btn btn-sm" type="button" onClick={onSimilar}><IconSearch size={15} />{t.detail.similar}</button>
           <button className="btn btn-sm" type="button" onClick={onCopy}><IconCopy size={15} />{t.detail.copy}</button>
         </div>
@@ -127,7 +139,7 @@ export function DetailPanel({ entry: sel, group: g, kind, onClose, onPrev, onNex
         {winData.length > 0 && (
           <div className="section">
             <div className="section-head"><span className="lbl">{t.detail.win.data}</span><span style={{ fontSize: 12, color: 'var(--text-3)' }}>{t.detail.fieldsHint}</span></div>
-            <div>{winData.map(([k, v]) => <KvRow key={k} k={k} v={v} onSearch={onSearchValue} />)}</div>
+            <div>{winData.map(([k, v]) => <KvRow key={k} k={k} v={v} onSearch={onSearchValue} onExclude={onExcludeValue} />)}</div>
           </div>
         )}
 
@@ -141,7 +153,7 @@ export function DetailPanel({ entry: sel, group: g, kind, onClose, onPrev, onNex
         {fields.length > 0 && (
           <div className="section">
             <div className="section-head"><span className="lbl">{t.detail.fields}</span><span style={{ fontSize: 12, color: 'var(--text-3)' }}>{t.detail.fieldsHint}</span></div>
-            <div>{fields.map((f, i) => <KvRow key={i} k={f.k} v={f.v} kind={f.kind} depth={f.depth} onSearch={onSearchValue} />)}</div>
+            <div>{fields.map((f, i) => <KvRow key={i} k={f.k} v={f.v} kind={f.kind} depth={f.depth} onSearch={onSearchValue} onExclude={onExcludeValue} />)}</div>
           </div>
         )}
 

@@ -6,3 +6,5 @@ dist/
 *.log
 !samples/*.log
 .DS_Store
+playwright-report/
+test-results/

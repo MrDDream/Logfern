@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "description": "Log viewer that runs entirely in the browser: format detection, filters, timeline, Windows .evtx and diagnosis of common errors.",
+  "license": "MIT",
   "homepage": "https://mrddream.github.io/Logfern/",
   "repository": {
     "type": "git",
@@ -24,7 +25,10 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "lint": "oxlint src e2e vite.config.ts",
+    "test": "vitest run",
+    "e2e": "playwright test",
+    "screenshots": "SCREENSHOTS=1 playwright test e2e/screenshots.spec.ts"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.0",
@@ -33,12 +37,15 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
+    "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
     "jsdom": "^31.0.1",
+    "oxlint": "^1.95.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.0",
     "vitest": "^5.1.2"

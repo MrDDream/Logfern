@@ -258,7 +258,8 @@ const RULES: Rule[] = [
   },
   {
     id: 'permission', platform: 'linux', severity: 'medium',
-    test: txt(/Permission denied|EACCES|Operation not permitted|EPERM|Access is denied|accès refusé/i),
+    // Erreurs seulement : en simple alerte, c'est souvent un refus attendu
+    test: (e, t) => (e.lv === 'error' || e.lv === 'fatal') && /Permission denied|EACCES|Operation not permitted|EPERM|Access is denied|accès refusé/i.test(t),
     title: { en: 'Permission denied', fr: 'Permission refusée' },
     why: { en: 'The process is not allowed to access a file, socket or operation: wrong owner or mode, wrong user, or a security module (SELinux, AppArmor).', fr: 'Le processus n’a pas le droit d’accéder à un fichier, une socket ou une opération : propriétaire ou droits erronés, mauvais utilisateur, ou module de sécurité (SELinux, AppArmor).' },
     steps: {
@@ -359,7 +360,7 @@ const RULES: Rule[] = [
   },
   {
     id: 'timeout', platform: 'network', severity: 'medium',
-    test: txt(/timed? ?out|ETIMEDOUT|deadline exceeded|Read timed out|délai dépassé|timeout expired/i),
+    test: txt(/\btimed out\b|\btime-?out (expired|exceeded|reached|occurred|waiting|while|after|error)|(exceeded|request|connect(ion)?|read|write|gateway) time-?out|ETIMEDOUT|deadline exceeded|délai (dépassé|d['’]attente)/i),
     title: { en: 'Timeouts', fr: 'Délais dépassés' },
     why: { en: 'A call did not answer in time: slow or overloaded dependency, network loss, or a firewall silently dropping packets.', fr: 'Un appel n’a pas répondu à temps : dépendance lente ou surchargée, perte réseau, ou pare-feu qui jette les paquets sans répondre.' },
     steps: {
@@ -381,7 +382,7 @@ const RULES: Rule[] = [
   },
   {
     id: 'tls-cert', platform: 'network', severity: 'high',
-    test: txt(/certificate (has )?expired|x509:|self[- ]signed certificate|unable to (get local issuer|verify)|SSL routines|handshake failure|CERT_HAS_EXPIRED|certificate verify failed/i, true),
+    test: txt(/certificate (has )?expired|x509:|self[- ]signed certificate|unable to (get local issuer|verify)|SSL routines|SSL_do_handshake\(\) failed|handshake failure|CERT_HAS_EXPIRED|certificate verify failed/i, true),
     title: { en: 'TLS certificate problem', fr: 'Problème de certificat TLS' },
     why: { en: 'A TLS connection was rejected: expired or self-signed certificate, missing intermediate, wrong host name or a skewed clock.', fr: 'Une connexion TLS a été refusée : certificat expiré ou auto-signé, intermédiaire manquant, mauvais nom d’hôte ou horloge décalée.' },
     steps: {
@@ -416,7 +417,7 @@ const RULES: Rule[] = [
   },
   {
     id: 'http-scan', platform: 'web', severity: 'low',
-    test: (e) => { const st = httpStatus(e); return st >= 400 && st < 500 && /wp-login|xmlrpc|\.env|phpmyadmin|\/admin|\.git\/|cgi-bin|\.php\b|boaform|\/actuator/i.test(e.msg); },
+    test: (e) => { const st = httpStatus(e); return st >= 400 && st < 500 && /wp-login|wp-admin|xmlrpc\.php|\/\.env|phpmyadmin|\/admin\b|\/\.git\/|cgi-bin|boaform|\/actuator|phpunit|\/\.aws\/|\/config\.(php|json|yml)/i.test(e.msg); },
     title: { en: 'Bots probing for vulnerable paths', fr: 'Robots à la recherche de failles' },
     why: { en: 'Automated scanners request well-known paths (WordPress, .env, phpMyAdmin…). It is background noise as long as these paths do not exist on your site.', fr: 'Des scanners automatiques demandent des chemins connus (WordPress, .env, phpMyAdmin…). C’est du bruit de fond tant que ces chemins n’existent pas sur votre site.' },
     steps: {
@@ -517,6 +518,169 @@ const RULES: Rule[] = [
     },
     query: () => 'database deadlock detected how to fix',
   },
+  // ---------------- Conteneurs et Kubernetes ----------------
+  {
+    id: 'k8s-image', platform: 'linux', severity: 'high',
+    test: txt(/ImagePullBackOff|ErrImagePull|pull access denied|manifest (for .* )?(unknown|not found)|repository does not exist|Failed to pull image/i, true),
+    title: { en: 'Container image cannot be pulled', fr: 'Image de conteneur impossible à télécharger' },
+    why: { en: 'The runtime could not download the image: wrong name or tag, private registry without credentials, or registry unreachable.', fr: 'Le moteur n’a pas pu télécharger l’image : nom ou tag erroné, registre privé sans identifiants, ou registre injoignable.' },
+    steps: {
+      en: ['Check the exact image name and tag: `kubectl describe pod <pod>` (Events) or `docker pull <image>`.', 'Private registry: create and reference an `imagePullSecret` (or `docker login`).', 'Check the node can reach the registry (DNS, proxy, rate limits on Docker Hub).'],
+      fr: ['Vérifiez le nom et le tag exacts de l’image : `kubectl describe pod <pod>` (Events) ou `docker pull <image>`.', 'Registre privé : créez et référencez un `imagePullSecret` (ou `docker login`).', 'Vérifiez que le nœud joint le registre (DNS, proxy, limites de débit de Docker Hub).'],
+    },
+    query: () => 'ImagePullBackOff ErrImagePull troubleshooting',
+  },
+  {
+    id: 'k8s-scheduling', platform: 'linux', severity: 'high',
+    test: txt(/FailedScheduling|\d+\/\d+ nodes are available|Insufficient (cpu|memory)|didn't match Pod's node affinity|had untolerated taint/i, true),
+    title: { en: 'Pod cannot be scheduled', fr: 'Pod impossible à planifier' },
+    why: { en: 'No node satisfies the pod: not enough CPU or memory requested, or affinity, taints or volume constraints exclude every node.', fr: 'Aucun nœud ne convient au pod : CPU ou mémoire demandés insuffisants, ou des affinités, taints ou contraintes de volume excluent tous les nœuds.' },
+    steps: {
+      en: ['Read the reason: `kubectl describe pod <pod>` (it lists why each node was rejected).', 'Compare requests with free capacity: `kubectl describe nodes | grep -A5 "Allocated resources"`.', 'Lower the requests, add nodes, or fix the node selector / tolerations.'],
+      fr: ['Lisez la raison : `kubectl describe pod <pod>` (il liste pourquoi chaque nœud est rejeté).', 'Comparez les demandes à la capacité libre : `kubectl describe nodes | grep -A5 "Allocated resources"`.', 'Réduisez les demandes, ajoutez des nœuds, ou corrigez le sélecteur de nœud / les tolérances.'],
+    },
+    query: () => 'kubernetes FailedScheduling nodes are available',
+  },
+  {
+    id: 'k8s-evicted', platform: 'linux', severity: 'medium',
+    test: txt(/\bEvicted\b|The node was low on resource|DiskPressure|MemoryPressure|ephemeral-storage/i, true),
+    title: { en: 'Pods evicted (node under pressure)', fr: 'Pods évincés (nœud sous pression)' },
+    why: { en: 'The kubelet evicted pods because the node ran low on memory or disk (images, logs, emptyDir volumes).', fr: 'Le kubelet a évincé des pods car le nœud manquait de mémoire ou de disque (images, journaux, volumes emptyDir).' },
+    steps: {
+      en: ['See which resource: `kubectl describe node <node>` (Conditions).', 'Disk: clean unused images (`crictl rmi --prune`) and cap logs and `ephemeral-storage`.', 'Memory: set realistic requests and limits so the scheduler spreads pods.'],
+      fr: ['Identifiez la ressource : `kubectl describe node <nœud>` (Conditions).', 'Disque : supprimez les images inutilisées (`crictl rmi --prune`) et bornez les journaux et `ephemeral-storage`.', 'Mémoire : définissez des demandes et limites réalistes pour que le planificateur répartisse les pods.'],
+    },
+    query: () => 'kubernetes pod evicted node low on resource',
+  },
+  {
+    id: 'k8s-probe', platform: 'linux', severity: 'medium',
+    test: txt(/(Liveness|Readiness|Startup) probe failed/i, true),
+    title: { en: 'Health probe failing', fr: 'Sonde de santé en échec' },
+    why: { en: 'The kubelet could not get a healthy answer from the container: the app is slow to start, overloaded, or the probe points to the wrong port or path.', fr: 'Le kubelet n’a pas obtenu de réponse saine du conteneur : application lente à démarrer, surchargée, ou sonde pointant sur le mauvais port ou chemin.' },
+    steps: {
+      en: ['Check the probe definition (port, path, timeout) against what the app really serves.', 'Slow start: use a `startupProbe` or raise `initialDelaySeconds`.', 'Look at the application logs at the same time for the real cause.'],
+      fr: ['Comparez la définition de la sonde (port, chemin, délai) à ce que l’application sert réellement.', 'Démarrage lent : utilisez une `startupProbe` ou augmentez `initialDelaySeconds`.', 'Regardez les journaux de l’application au même moment pour la vraie cause.'],
+    },
+    query: () => 'kubernetes liveness readiness probe failed',
+  },
+  {
+    id: 'docker-daemon', platform: 'linux', severity: 'medium',
+    test: txt(/Cannot connect to the Docker daemon|driver failed programming external connectivity|network \S+ not found|No such container|error creating overlay mount|failed to create shim/i, true),
+    title: { en: 'Docker engine error', fr: 'Erreur du moteur Docker' },
+    why: { en: 'The Docker daemon is not reachable, or it could not set up the network or storage of a container.', fr: 'Le démon Docker est injoignable, ou il n’a pas pu préparer le réseau ou le stockage d’un conteneur.' },
+    steps: {
+      en: ['Is the daemon running? `systemctl status docker` and `journalctl -u docker -n 50`.', 'Network errors after a firewall change: restart Docker so it recreates its iptables rules.', 'Storage errors: check free space in `/var/lib/docker` and `docker system df`.'],
+      fr: ['Le démon tourne-t-il ? `systemctl status docker` et `journalctl -u docker -n 50`.', 'Erreurs réseau après un changement de pare-feu : redémarrez Docker pour qu’il recrée ses règles iptables.', 'Erreurs de stockage : vérifiez l’espace libre de `/var/lib/docker` et `docker system df`.'],
+    },
+    query: (e) => 'docker ' + e.msg.replace(/[0-9a-f]{12,}/g, '').slice(0, 80),
+  },
+
+  // ---------------- Serveurs web ----------------
+  {
+    id: 'nginx-limits', platform: 'web', severity: 'medium',
+    test: txt(/worker_connections are not enough|client intended to send too large body|too many open files.*nginx|could not build .*_hash|upstream sent too big header|an upstream response is buffered to a temporary file/i, true),
+    title: { en: 'Nginx limit reached', fr: 'Limite Nginx atteinte' },
+    why: { en: 'A request hit a configured limit: number of connections, upload size, or header and buffer sizes.', fr: 'Une requête a atteint une limite configurée : nombre de connexions, taille d’envoi, ou taille des en-têtes et tampons.' },
+    steps: {
+      en: ['Uploads refused: raise `client_max_body_size`.', 'Connections: raise `worker_connections` and `worker_rlimit_nofile`.', 'Big headers from the backend: raise `proxy_buffer_size` / `proxy_buffers`.', 'Test and reload: `nginx -t && systemctl reload nginx`.'],
+      fr: ['Envois refusés : augmentez `client_max_body_size`.', 'Connexions : augmentez `worker_connections` et `worker_rlimit_nofile`.', 'Gros en-têtes venant du backend : augmentez `proxy_buffer_size` / `proxy_buffers`.', 'Testez et rechargez : `nginx -t && systemctl reload nginx`.'],
+    },
+    query: (e) => 'nginx ' + (e.msg.match(/worker_connections are not enough|client intended to send too large body|upstream sent too big header|could not build \w+/i)?.[0] ?? 'limit'),
+  },
+  {
+    id: 'win-iis', platform: 'web', severity: 'high',
+    test: (e, t) => win(/^(Microsoft-Windows-)?WAS$/i, ['5002', '5009', '5010', '5011', '5057', '5059'])(e) || txt(/Application pool '.*' is being automatically disabled|worker process .* serving application pool .* (terminated unexpectedly|failed to respond)/i, true)(e, t),
+    title: { en: 'IIS application pool failing', fr: 'Pool d’applications IIS en échec' },
+    why: { en: 'The worker process of an application pool crashed or stopped answering. After several failures in a short time, IIS disables the pool and the site returns 503.', fr: 'Le processus de travail d’un pool d’applications a planté ou ne répond plus. Après plusieurs échecs rapprochés, IIS désactive le pool et le site renvoie 503.' },
+    steps: {
+      en: ['Find the crash in the Application log at the same time (events 1000, 1026).', 'Check the pool identity and its password, and the rights on the site folder.', 'Restart the pool: `Restart-WebAppPool "<pool>"`; review Rapid-Fail Protection settings.', 'Check that the .NET / hosting bundle version the app needs is installed.'],
+      fr: ['Cherchez le plantage dans le journal Application au même moment (événements 1000, 1026).', 'Vérifiez l’identité du pool et son mot de passe, ainsi que les droits sur le dossier du site.', 'Redémarrez le pool : `Restart-WebAppPool "<pool>"` ; revoyez la protection contre les échecs rapides.', 'Vérifiez que la version de .NET / du bundle d’hébergement requise est installée.'],
+    },
+    query: (e) => 'IIS WAS event ' + (e.win?.id ?? '5002') + ' application pool disabled',
+  },
+
+  // ---------------- Active Directory ----------------
+  {
+    id: 'win-gpo', platform: 'windows', severity: 'medium',
+    test: win(/grouppolicy/i, ['1058', '1030', '1006', '1055', '1053']),
+    title: { en: 'Group Policy processing failed', fr: 'Échec du traitement des stratégies de groupe' },
+    why: { en: 'The computer could not read or apply Group Policy: SYSVOL unreachable, DNS or domain controller issue, or a broken secure channel.', fr: 'L’ordinateur n’a pas pu lire ou appliquer les stratégies de groupe : SYSVOL injoignable, problème de DNS ou de contrôleur de domaine, ou canal sécurisé rompu.' },
+    steps: {
+      en: ['Run `gpupdate /force` then `gpresult /h report.html` to see the failing step.', 'Check access to `\\\\<domain>\\SYSVOL` and DNS (`nltest /dsgetdc:<domain>`).', 'Test the secure channel: `Test-ComputerSecureChannel -Verbose` (repair with `-Repair`).'],
+      fr: ['Lancez `gpupdate /force` puis `gpresult /h rapport.html` pour voir l’étape en échec.', 'Vérifiez l’accès à `\\\\<domaine>\\SYSVOL` et le DNS (`nltest /dsgetdc:<domaine>`).', 'Testez le canal sécurisé : `Test-ComputerSecureChannel -Verbose` (réparation avec `-Repair`).'],
+    },
+    query: winQuery,
+  },
+  {
+    id: 'win-ad-replication', platform: 'windows', severity: 'high',
+    test: win(/NTDS (Replication|KCC)|ActiveDirectory_DomainService|DFSR|^NETLOGON$/i, ['1311', '1864', '1865', '2042', '2087', '2088', '5805', '5723', '5722', '4012', '2213']),
+    title: { en: 'Active Directory replication or trust problem', fr: 'Problème de réplication ou d’approbation Active Directory' },
+    why: { en: 'Domain controllers cannot replicate, or a machine account failed to authenticate to the domain. Left alone, directory data and SYSVOL drift apart.', fr: 'Les contrôleurs de domaine n’arrivent pas à répliquer, ou un compte d’ordinateur n’a pas pu s’authentifier auprès du domaine. Sans correction, l’annuaire et SYSVOL divergent.' },
+    steps: {
+      en: ['Overview: `repadmin /replsummary` and `repadmin /showrepl`.', 'Health check: `dcdiag /v /c /e`.', 'Check DNS between the controllers and time synchronization (`w32tm /monitor`).', 'Event 5805/5723: reset the machine account or rejoin the computer to the domain.'],
+      fr: ['Vue d’ensemble : `repadmin /replsummary` et `repadmin /showrepl`.', 'Contrôle de santé : `dcdiag /v /c /e`.', 'Vérifiez le DNS entre les contrôleurs et la synchronisation de l’heure (`w32tm /monitor`).', 'Événement 5805/5723 : réinitialisez le compte d’ordinateur ou rejoignez de nouveau le domaine.'],
+    },
+    query: winQuery,
+  },
+
+  // ---------------- Moteurs de bases de données ----------------
+  {
+    id: 'pg-storage', platform: 'db', severity: 'high',
+    test: txt(/database system was (not properly shut down|interrupted)|could not (extend|write to|fsync) file|invalid page in block|PANIC:|checkpoints are occurring too frequently|out of shared memory/i, true),
+    title: { en: 'PostgreSQL storage or recovery problem', fr: 'Problème de stockage ou de reprise PostgreSQL' },
+    why: { en: 'PostgreSQL restarted after a crash, could not write its files, or is checkpointing too often for its configuration.', fr: 'PostgreSQL a redémarré après un plantage, n’a pas pu écrire ses fichiers, ou fait des points de contrôle trop fréquents pour sa configuration.' },
+    steps: {
+      en: ['Crash recovery is automatic: find why it stopped (OOM killer, power loss) in the system log.', 'Write errors: check free space and the disk itself (`df -h`, `dmesg`).', 'Frequent checkpoints: raise `max_wal_size`.', '“invalid page”: stop writing, back up the data directory, then investigate corruption.'],
+      fr: ['La reprise après plantage est automatique : cherchez pourquoi il s’est arrêté (OOM killer, coupure) dans le journal système.', 'Erreurs d’écriture : vérifiez l’espace libre et le disque (`df -h`, `dmesg`).', 'Points de contrôle fréquents : augmentez `max_wal_size`.', '« invalid page » : arrêtez les écritures, sauvegardez le répertoire de données, puis examinez la corruption.'],
+    },
+    query: (e) => 'postgresql ' + (e.msg.match(/database system was [\w ]+|could not \w+ file|invalid page in block|checkpoints are occurring too frequently|out of shared memory/i)?.[0] ?? 'PANIC'),
+  },
+  {
+    id: 'mysql-storage', platform: 'db', severity: 'high',
+    test: txt(/Table '.*' is marked as crashed|InnoDB: .*(corrupt|Unable to lock|Cannot allocate memory|page_cleaner)|Got error \d+ from storage engine|Operating system error number|The table '.*' is full/i, true),
+    title: { en: 'MySQL / MariaDB storage engine error', fr: 'Erreur du moteur de stockage MySQL / MariaDB' },
+    why: { en: 'The storage engine reported a crashed table, corruption, a full disk or a failed memory allocation.', fr: 'Le moteur de stockage signale une table endommagée, une corruption, un disque plein ou un échec d’allocation mémoire.' },
+    steps: {
+      en: ['Check disk space and memory first (`df -h`, `free -h`).', 'Crashed MyISAM table: `mysqlcheck --repair <db> <table>`.', 'InnoDB corruption: back up, then use `innodb_force_recovery` only to dump the data.', 'Read the lines around the error: MySQL prints the OS error number and its meaning.'],
+      fr: ['Vérifiez d’abord l’espace disque et la mémoire (`df -h`, `free -h`).', 'Table MyISAM endommagée : `mysqlcheck --repair <base> <table>`.', 'Corruption InnoDB : sauvegardez, puis n’utilisez `innodb_force_recovery` que pour exporter les données.', 'Lisez les lignes autour de l’erreur : MySQL y donne le numéro d’erreur système et sa signification.'],
+    },
+    query: (e) => 'mysql ' + (e.msg.match(/is marked as crashed|Got error \d+ from storage engine|Operating system error number \d+|InnoDB: [^.]{0,60}/i)?.[0] ?? 'storage engine error'),
+  },
+  {
+    id: 'redis', platform: 'db', severity: 'high',
+    test: txt(/MISCONF Redis is configured to save RDB|OOM command not allowed when used memory|Can't save in background: fork|LOADING Redis is loading|Background saving error/i, true),
+    title: { en: 'Redis cannot write or is out of memory', fr: 'Redis ne peut pas écrire ou manque de mémoire' },
+    why: { en: 'Redis refuses writes because its last snapshot failed (disk or fork problem), or because it reached `maxmemory`.', fr: 'Redis refuse les écritures car son dernier instantané a échoué (disque ou fork), ou parce qu’il a atteint `maxmemory`.' },
+    steps: {
+      en: ['Check `redis-cli info persistence` and `info memory`.', 'Snapshot failures: free disk space; on Linux set `vm.overcommit_memory = 1`.', 'Memory: raise `maxmemory` or set an eviction policy (`maxmemory-policy allkeys-lru`) for a cache.'],
+      fr: ['Consultez `redis-cli info persistence` et `info memory`.', 'Échecs d’instantané : libérez de l’espace disque ; sous Linux, réglez `vm.overcommit_memory = 1`.', 'Mémoire : augmentez `maxmemory` ou définissez une politique d’éviction (`maxmemory-policy allkeys-lru`) pour un cache.'],
+    },
+    query: (e) => 'redis ' + (e.msg.match(/MISCONF|OOM command not allowed|Can't save in background: fork|Background saving error/i)?.[0] ?? 'error'),
+  },
+  {
+    id: 'mongo', platform: 'db', severity: 'medium',
+    test: txt(/WiredTiger (error|.*panic)|NotWritablePrimary|not primary and secondaryOk=false|ReplicaSetNoPrimary|MongoServerSelectionError|Too many open cursors/i, true),
+    title: { en: 'MongoDB cluster or storage error', fr: 'Erreur de cluster ou de stockage MongoDB' },
+    why: { en: 'The driver found no writable primary (election in progress, network partition), or the WiredTiger storage engine reported an error.', fr: 'Le pilote ne trouve pas de primaire accessible en écriture (élection en cours, coupure réseau), ou le moteur WiredTiger signale une erreur.' },
+    steps: {
+      en: ['Replica set state: `rs.status()` in `mongosh`.', 'Check connectivity between members and from the application to every member.', 'WiredTiger errors: check disk space and the mongod log just before the error.'],
+      fr: ['État du replica set : `rs.status()` dans `mongosh`.', 'Vérifiez la connectivité entre les membres et de l’application vers chaque membre.', 'Erreurs WiredTiger : vérifiez l’espace disque et le journal mongod juste avant l’erreur.'],
+    },
+    query: (e) => 'mongodb ' + (e.msg.match(/NotWritablePrimary|ReplicaSetNoPrimary|MongoServerSelectionError|WiredTiger [\w ]{0,30}/i)?.[0] ?? 'error'),
+  },
+
+  // ---------------- Android ----------------
+  {
+    id: 'android-crash', platform: 'app', severity: 'high',
+    test: txt(/FATAL EXCEPTION|ANR in |Fatal signal \d+|has died: |java\.lang\.RuntimeException: Unable to start activity/i, true),
+    title: { en: 'Android app crash or ANR', fr: 'Plantage ou ANR d’une application Android' },
+    why: { en: 'An app threw an uncaught exception, crashed in native code, or blocked its main thread for too long (ANR).', fr: 'Une application a levé une exception non interceptée, a planté en code natif, ou a bloqué son fil principal trop longtemps (ANR).' },
+    steps: {
+      en: ['Read the stack trace right after “FATAL EXCEPTION”: the first line in your package is the culprit.', 'ANR: pull `/data/anr/traces.txt` (or the bug report) to see what the main thread was doing.', 'Native crash (“Fatal signal”): symbolicate the tombstone with `ndk-stack`.'],
+      fr: ['Lisez la trace juste après « FATAL EXCEPTION » : la première ligne de votre package est la fautive.', 'ANR : récupérez `/data/anr/traces.txt` (ou le rapport de bogue) pour voir ce que faisait le fil principal.', 'Plantage natif (« Fatal signal ») : symbolisez la tombstone avec `ndk-stack`.'],
+    },
+    query: (e) => 'android ' + e.msg.slice(0, 80),
+  },
 ];
 
 function httpStatus(e: LogEntry): number {
@@ -532,8 +696,13 @@ function httpStatus(e: LogEntry): number {
 const textOf = (e: LogEntry) => e.msg + '\n' + (e.full || '') + (e.extra.length ? '\n' + e.extra.slice(0, 4).join('\n') : '');
 
 /** Règles génériques testées en dernier, pour laisser passer d'abord les plus précises. */
-const GENERIC = new Set(['conn-refused', 'timeout', 'permission']);
+const GENERIC = new Set(['conn-refused', 'timeout', 'permission', 'container-health']);
 const ORDERED = [...RULES.filter((r) => !GENERIC.has(r.id)), ...RULES.filter((r) => GENERIC.has(r.id))];
+
+const BY_ID = new Map(RULES.map((r) => [r.id, r]));
+/** Identifiants de toutes les règles (tests). */
+export const RULE_IDS: readonly string[] = RULES.map((r) => r.id);
+export const ruleById = (id: string): Rule | undefined => BY_ID.get(id);
 
 const cache = new WeakMap<LogEntry, Rule[]>();
 

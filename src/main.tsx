@@ -13,3 +13,8 @@ createRoot(document.getElementById('root')!).render(
     </PrefsProvider>
   </StrictMode>,
 );
+
+// Mode hors ligne : le service worker (généré au build) met l'application en cache
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => { navigator.serviceWorker.register('./sw.js').catch(() => { /* hors ligne indisponible */ }); });
+}

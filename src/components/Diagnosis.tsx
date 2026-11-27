@@ -5,7 +5,7 @@ import { usePrefs } from '../prefs';
 import { searchLinks, searchableMessage, type Issue, type Rule } from '../lib/diagnose';
 import { fmtFull, fmtNum } from '../lib/format';
 import type { LogEntry } from '../lib/types';
-import { IconChevron, IconClose, IconExternal, IconStethoscope } from './Icons';
+import { IconChevron, IconClose, IconCopy, IconDownload, IconExternal, IconStethoscope } from './Icons';
 
 /** Rend `du texte avec du code` en mettant les passages entre accents graves dans <code>. */
 export function RichText({ text }: { text: string }) {
@@ -54,12 +54,16 @@ export function RuleCard({ rule, entry }: { rule: Rule; entry: LogEntry | null }
 
 /** Section « Diagnostic » du panneau de détail. */
 export function EntryDiagnosis({ entry, rules }: { entry: LogEntry; rules: Rule[] }) {
-  const { t } = usePrefs();
+  const { prefs, t } = usePrefs();
   const bad = entry.lv === 'fatal' || entry.lv === 'error' || entry.lv === 'warn';
   if (!rules.length && !bad) return null;
+  // Replié par défaut : le titre indique déjà le problème reconnu
   return (
-    <div className="section">
-      <span className="lbl" style={{ display: 'flex', alignItems: 'center', gap: 8 }}><IconStethoscope size={15} />{t.diag.title}</span>
+    <details className="section diag-fold">
+      <summary className="lbl" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <IconChevron size={14} /><IconStethoscope size={15} />{t.diag.title}
+        {rules.length > 0 && <span className="diag-hint">{rules.map((r) => r.title[prefs.lang]).join(' · ')}</span>}
+      </summary>
       {rules.map((r) => <RuleCard key={r.id} rule={r} entry={entry} />)}
       {!rules.length && (
         <div className="diag">
@@ -67,7 +71,7 @@ export function EntryDiagnosis({ entry, rules }: { entry: LogEntry; rules: Rule[
           <Links query={searchableMessage(entry)} platform={entry.win ? 'windows' : null} />
         </div>
       )}
-    </div>
+    </details>
   );
 }
 
@@ -76,10 +80,12 @@ interface PanelProps {
   activeId: string | null;
   onShow: (issue: Issue) => void;
   onClose: () => void;
+  onCopyReport: () => void;
+  onDownloadReport: () => void;
 }
 
 /** Vue d'ensemble des problèmes détectés dans le fichier. */
-export function DiagnosticPanel({ issues, activeId, onShow, onClose }: PanelProps) {
+export function DiagnosticPanel({ issues, activeId, onShow, onClose, onCopyReport, onDownloadReport }: PanelProps) {
   const { prefs, t } = usePrefs();
   const [open, setOpen] = useState<string | null>(activeId);
   return (
@@ -91,6 +97,12 @@ export function DiagnosticPanel({ issues, activeId, onShow, onClose }: PanelProp
       </div>
       <div className="side-body">
         <p className="muted" style={{ margin: 0, lineHeight: 1.55 }}>{t.diag.overviewIntro}</p>
+        {issues && issues.length > 0 && (
+          <div className="actions">
+            <button type="button" className="btn btn-sm" onClick={onCopyReport}><IconCopy size={15} />{t.report.copy}</button>
+            <button type="button" className="btn btn-sm" onClick={onDownloadReport}><IconDownload size={15} />{t.report.download}</button>
+          </div>
+        )}
         {issues === null && <div className="spin" aria-hidden="true" />}
         {issues && !issues.length && <p style={{ margin: 0 }}>{t.diag.none}</p>}
         {issues?.map((is) => {

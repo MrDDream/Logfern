@@ -71,7 +71,7 @@ export function EmptyState({ error, onFiles, onText, onSample }: Props) {
                   {h.paste}
                 </button>
               </div>
-              {error && <span role="alert" className="alert" style={{ fontSize: 14 }}>{error}</span>}
+              {error && <span role="alert" className="alert" style={{ fontSize: 14, whiteSpace: 'pre-line' }}>{error}</span>}
             </div>
 
             {showPaste && (

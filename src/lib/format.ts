@@ -25,29 +25,74 @@ export function fmtSize(b: number): string {
   return dec(b / 1048576) + ' ' + u[2];
 }
 
-export function fmtClock(ms: number): string {
+let utc = false;
+/** Affichage des heures en UTC plutôt qu'en heure locale (appelé par le fournisseur de préférences). */
+export function setFormatTz(zone: 'local' | 'utc'): void { utc = zone === 'utc'; }
+
+/** Composantes d'une date dans le fuseau d'affichage. */
+function parts(ms: number) {
   const d = new Date(ms);
-  return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()) + '.' + pad(d.getMilliseconds(), 3);
+  return utc
+    ? { y: d.getUTCFullYear(), mo: d.getUTCMonth() + 1, d: d.getUTCDate(), h: d.getUTCHours(), mi: d.getUTCMinutes(), s: d.getUTCSeconds(), ms: d.getUTCMilliseconds() }
+    : { y: d.getFullYear(), mo: d.getMonth() + 1, d: d.getDate(), h: d.getHours(), mi: d.getMinutes(), s: d.getSeconds(), ms: d.getMilliseconds() };
+}
+
+/** Identifiant du jour (pour savoir si un fichier couvre plusieurs jours). */
+export function dayKey(ms: number): number {
+  const p = parts(ms);
+  return p.y * 10000 + p.mo * 100 + p.d;
+}
+
+export function fmtClock(ms: number): string {
+  const p = parts(ms);
+  return pad(p.h) + ':' + pad(p.mi) + ':' + pad(p.s) + '.' + pad(p.ms, 3);
 }
 
 /** Heure précédée du jour et du mois (fichiers couvrant plusieurs jours). */
 export function fmtClockD(ms: number): string {
-  const d = new Date(ms);
-  return pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + ' ' + fmtClock(ms);
+  const p = parts(ms);
+  return pad(p.d) + '/' + pad(p.mo) + ' ' + fmtClock(ms);
 }
 
 export function fmtFull(ms: number, timeOnly?: boolean): string {
   if (timeOnly) return fmtClock(ms);
-  const d = new Date(ms);
-  return d.toLocaleDateString(locale(), { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
-    + (lang === 'fr' ? ' à ' : ', ') + fmtClock(ms);
+  const day = new Date(ms).toLocaleDateString(locale(), { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: utc ? 'UTC' : undefined });
+  return day + (lang === 'fr' ? ' à ' : ', ') + fmtClock(ms) + (utc ? ' UTC' : '');
 }
 
 /** Libellé d'axe de l'histogramme, plus ou moins précis selon la durée couverte. */
 export function fmtAxis(ms: number, span: number): string {
-  const d = new Date(ms);
-  const t = pad(d.getHours()) + ':' + pad(d.getMinutes()) + (span < 600000 ? ':' + pad(d.getSeconds()) : '');
-  return span > 86400000 ? pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + ' ' + t : t;
+  const p = parts(ms);
+  const t = pad(p.h) + ':' + pad(p.mi) + (span < 600000 ? ':' + pad(p.s) : '');
+  return span > 86400000 ? pad(p.d) + '/' + pad(p.mo) + ' ' + t : t;
+}
+
+/** Écart entre deux lignes : « +120 ms », « +3.4 s », puis durées plus longues. */
+export function fmtDelta(ms: number): string {
+  const a = Math.abs(ms);
+  if (a < 1000) return '+' + Math.round(a) + ' ms';
+  if (a < 60000) return '+' + (a / 1000).toFixed(1).replace('.', lang === 'fr' ? ',' : '.') + ' s';
+  return '+' + fmtDuration(a);
+}
+
+/**
+ * Convertit la valeur d'un champ `time` (HH:MM[:SS]) ou `datetime-local` en millisecondes,
+ * dans le fuseau d'affichage. `baseMs` donne le jour quand seule l'heure est saisie.
+ */
+export function parseTimeInput(value: string, baseMs: number): number | null {
+  const m = value.match(/^(?:(\d{4})-(\d{2})-(\d{2})T)?(\d{2}):(\d{2})(?::(\d{2}))?/);
+  if (!m) return null;
+  const b = parts(baseMs);
+  const [y, mo, d] = m[1] ? [+m[1], +m[2], +m[3]] : [b.y, b.mo, b.d];
+  const args = [y, mo - 1, d, +m[4], +m[5], +(m[6] || 0)] as const;
+  return utc ? Date.UTC(...args) : new Date(...args).getTime();
+}
+
+/** Valeur initiale d'un champ `time` ou `datetime-local` pour un instant donné. */
+export function toTimeInput(ms: number, withDate: boolean): string {
+  const p = parts(ms);
+  const t = pad(p.h) + ':' + pad(p.mi) + ':' + pad(p.s);
+  return withDate ? p.y + '-' + pad(p.mo) + '-' + pad(p.d) + 'T' + t : t;
 }
 
 export function fmtDuration(ms: number): string {

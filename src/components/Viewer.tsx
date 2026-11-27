@@ -1,6 +1,6 @@
 // Lecteur : barre supérieure, recherche et filtres, histogramme, liste, panneau latéral (détail ou diagnostic).
 
-import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type PointerEvent as RPointerEvent, type ReactNode } from 'react';
 import { usePrefs } from '../prefs';
 import { Brand } from './Brand';
 import { DetailPanel } from './DetailPanel';
@@ -8,20 +8,28 @@ import { DiagnosticPanel } from './Diagnosis';
 import { DisplaySettings } from './DisplaySettings';
 import { Histogram } from './Histogram';
 import { TopControls } from './TopControls';
+import { useVirtual } from './useVirtual';
+import { usePopover } from './usePopover';
 import {
-  IconClock, IconClose, IconContext, IconCopy, IconDownload, IconGroup, IconNewest, IconSearch, IconSearchEmpty, IconSource, IconStethoscope, IconWrap,
+  IconChart, IconClock, IconClose, IconContext, IconCopy, IconDownload, IconGroup, IconHelp, IconNewest, IconPin, IconSearch, IconSearchEmpty, IconSource, IconStethoscope, IconWrap,
 } from './Icons';
 import type { LoadedData, Notice } from '../lib/load';
 import { highlight } from '../lib/parse';
 import { displayMsg } from '../lib/display';
-import { diagnose, diagnoseAll, type Issue } from '../lib/diagnose';
-import { escapeRe, fmtAxis, fmtClock, fmtClockD, fmtDuration, fmtFull, fmtNum } from '../lib/format';
+import { diagnose, type Issue } from '../lib/diagnose';
+import { dayKey, escapeRe, fmtAxis, fmtClock, fmtClockD, fmtDelta, fmtDuration, fmtFull, fmtNum, parseTimeInput, toTimeInput } from '../lib/format';
+import { collectKeys, quote } from '../lib/query';
+import { computeStats } from '../lib/stats';
+import { buildReport } from '../lib/report';
+import { StatsPanel } from './Stats';
 import { ALL_LEVELS, computeView, HIST_N } from '../lib/view';
 import { LEVELS, LV_SHORT, PAGE, type LevelKey } from '../lib/types';
 import type { Dict } from '../i18n/en';
 
 interface Props {
   data: LoadedData;
+  /** Diagnostic de tout le fichier, calculé en arrière-plan. */
+  issues: Promise<Issue[]>;
   /** Faux pour les onglets en arrière-plan : ils gardent leur état mais ignorent le clavier. */
   active: boolean;
   /** Barre d'onglets affichée dans la barre supérieure. */
@@ -55,20 +63,34 @@ function noticeText(n: Notice, t: Dict): string {
     case 'truncated': return t.notices.truncated(fmtNum(n.max));
     case 'evtxTruncated': return t.notices.evtxTruncated(fmtNum(n.max));
     case 'evtxErrors': return t.notices.evtxErrors(fmtNum(n.count), n.count);
+    case 'merged': return t.notices.merged(n.files);
     case 'evtxTruncatedErrors': return t.notices.evtxTruncated(fmtNum(n.max)) + ' ' + t.notices.evtxErrors(fmtNum(n.count), n.count);
   }
 }
 
+/** Propose un texte en téléchargement (fichier créé dans le navigateur). */
+function download(name: string, body: string, type: string) {
+  const url = URL.createObjectURL(new Blob([body], { type: type + ';charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 interface Pill { key: string; label: string; value: string; aria: string; clear: () => void }
 
-export function Viewer({ data, active, tabBar }: Props) {
+export function Viewer({ data, issues: issuesJob, active, tabBar }: Props) {
   const { prefs: ui, t } = usePrefs();
   const L = ui.lang;
   const V = t.viewer;
   const E = data.entries;
   const total = E.length;
   const span = data.tMax - data.tMin;
-  const prefs = useMemo(loadPrefs, []);
+  const prefs = useMemo(() => loadPrefs(), []);
+  const multiDay = span > 0 && (span > 86400000 || dayKey(data.tMin) !== dayKey(data.tMax));
 
   const [queryInput, setQueryInput] = useState('');
   const [query, setQuery] = useState('');
@@ -85,13 +107,25 @@ export function Viewer({ data, active, tabBar }: Props) {
   const [contextId, setContextId] = useState<number | null>(null);
   const [contextSpan, setContextSpan] = useState(30);
   const [toast, setToast] = useState<string | null>(null);
-  const [showDiag, setShowDiag] = useState(false);
+  // Panneau latéral global (diagnostic ou statistiques) ; sinon le détail de l'entrée sélectionnée
+  const [panel, setPanel] = useState<'diag' | 'stats' | null>(null);
+  const showDiag = panel === 'diag';
+  const showStats = panel === 'stats';
+  const setShowDiag = (v: boolean) => setPanel(v ? 'diag' : null);
   const [issues, setIssues] = useState<Issue[] | null>(null);
   const [issueId, setIssueId] = useState<string | null>(null);
   const [sideWidth, setSideWidth] = useState(() => Math.min(prefs.side ?? 560, sideMax()));
   const [resizing, setResizing] = useState(false);
+  const [pins, setPins] = useState<ReadonlySet<number>>(() => new Set());
+  const [onlyPins, setOnlyPins] = useState(false);
+  const help = usePopover<HTMLDivElement>();
+  // Champs présents dans le fichier, pour la syntaxe de recherche `champ:valeur`
+  const keys = useMemo(() => collectKeys(E), [E]);
 
   const searchEl = useRef<HTMLInputElement>(null);
+  const listEl = useRef<HTMLDivElement>(null);
+  // Plusieurs lecteurs sont montés en même temps (un par onglet) : identifiants uniques
+  const uid = useId();
   const toastTimer = useRef<number | undefined>(undefined);
   const pendingScroll = useRef<number | null>(null);
 
@@ -102,11 +136,12 @@ export function Viewer({ data, active, tabBar }: Props) {
   };
   useEffect(() => () => clearTimeout(toastTimer.current), []);
 
-  // Diagnostic de tout le fichier, calculé après le premier affichage
+  // Diagnostic de tout le fichier : arrive après le premier affichage
   useEffect(() => {
-    const id = window.setTimeout(() => setIssues(diagnoseAll(E)), 60);
-    return () => clearTimeout(id);
-  }, [E]);
+    let alive = true;
+    issuesJob.then((r) => { if (alive) setIssues(r); });
+    return () => { alive = false; };
+  }, [issuesJob]);
   const issue = issueId && issues ? issues.find((i) => i.rule.id === issueId) ?? null : null;
 
   // Recherche différée pendant la frappe
@@ -118,8 +153,8 @@ export function Viewer({ data, active, tabBar }: Props) {
   }, [queryInput]);
 
   const view = useMemo(
-    () => computeView(E, data.tMin, data.tMax, { query, regex, levels, source, range: range ? range.t : null, group, newest, issue: issue ? issue.ids : null }),
-    [E, data.tMin, data.tMax, query, regex, levels, source, range, group, newest, issue],
+    () => computeView(E, data.tMin, data.tMax, { query, regex, levels, source, range: range ? range.t : null, group, newest, issue: issue ? issue.ids : null, lang: L, keys, pins: onlyPins ? pins : null }),
+    [E, data.tMin, data.tMax, query, regex, levels, source, range, group, newest, issue, L, keys, pins, onlyPins],
   );
   const inContext = contextId !== null;
   const filteredSet = useMemo(() => (inContext ? new Set(view.filtered.map((e) => e.id)) : null), [view, inContext]);
@@ -131,9 +166,21 @@ export function Viewer({ data, active, tabBar }: Props) {
     setQueryInput(value); setQuery(value); setRegex(isRegex); resetPage(); setContextId(null);
   };
   const clearQuery = () => { setQueryInput(''); setQuery(''); resetPage(); };
+  /** Ajoute un terme à la recherche en cours (en repassant en mode texte si besoin). */
+  const addTerm = (term: string) => {
+    const base = regex ? '' : queryInput.trim();
+    setSearch((base ? base + ' ' : '') + term, false);
+  };
+  const togglePin = (id: number) => {
+    const next = new Set(pins);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    setPins(next);
+    if (!next.size) setOnlyPins(false);
+    say(next.has(id) ? V.toast.pinned : V.toast.unpinned);
+  };
   const changeLevels = (lv: Record<LevelKey, boolean>) => { setLevels(lv); resetPage(); setContextId(null); };
   const resetFilters = () => {
-    setQueryInput(''); setQuery(''); setSource(''); setRange(null); setLevels(ALL_LEVELS()); setIssueId(null); resetPage(); setContextId(null);
+    setQueryInput(''); setQuery(''); setSource(''); setRange(null); setLevels(ALL_LEVELS()); setIssueId(null); setOnlyPins(false); resetPage(); setContextId(null);
   };
   const togglePref = (k: 'group' | 'newest' | 'wrap', cur: boolean, set: (v: boolean) => void) => { set(!cur); savePref(k, !cur); resetPage(); };
 
@@ -177,14 +224,7 @@ export function Viewer({ data, active, tabBar }: Props) {
     const f = view.filtered;
     const lines = f.map((e) => e.raw).join('\n');
     const body = allXml ? '<?xml version="1.0" encoding="utf-8"?>\n<Events>\n' + lines + '\n</Events>\n' : lines + '\n';
-    const url = URL.createObjectURL(new Blob([body], { type: (allXml ? 'application/xml' : 'text/plain') + ';charset=utf-8' }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = data.fileName.replace(/\.[^./]+$/, '') + V.exportSuffix + (allXml ? '.xml' : '.log');
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    download(data.fileName.replace(/\.[^./]+$/, '') + V.exportSuffix + (allXml ? '.xml' : '.log'), body, allXml ? 'application/xml' : 'text/plain');
     say(V.toast.exported(fmtNum(f.length), f.length));
   };
 
@@ -212,11 +252,24 @@ export function Viewer({ data, active, tabBar }: Props) {
   // ---------- Liste visible ----------
 
   const ctx = contextId !== null ? E[contextId] : null;
-  let list = view.rows;
+  const ctxList = useMemo(
+    () => (contextId === null ? null : E.slice(Math.max(0, contextId - contextSpan), Math.min(E.length, contextId + contextSpan + 1))),
+    [E, contextId, contextSpan],
+  );
+  const full = ctxList ?? view.rows;
+  // Défilement continu quand les lignes ont toutes la même hauteur ; avec le retour à la ligne
+  // (hauteurs variables) ou sans mise en page mesurable, on garde la pagination.
+  const virt = useVirtual(listEl, full.length, !wrap, [ui.density, ui.textSize, ui.font].join('|'));
+  let list = full;
   let remaining = 0;
-  if (ctx) list = E.slice(Math.max(0, ctx.id - contextSpan), Math.min(E.length, ctx.id + contextSpan + 1));
-  else { remaining = view.rows.length - limit; list = view.rows.slice(0, limit); }
+  if (!virt.active && !ctx) { remaining = full.length - limit; list = full.slice(0, limit); }
   const hasMore = remaining > 0;
+  const windowed = virt.active ? list.slice(virt.start, virt.end) : list;
+  // Colonnes de la grille : n°, heure, écart, niveau, source, message
+  const cols = [ui.lineNumbers && '64px', multiDay ? '156px' : '112px', ui.delta && '86px', '50px', data.merged && 'minmax(0, 150px)', 'minmax(0, 210px)', 'minmax(0, 1fr)'].filter(Boolean).join(' ');
+  // Un écart est « grand » s'il dépasse nettement l'intervalle moyen entre deux lignes
+  const gapBig = Math.max(1000, (20 * span) / Math.max(1, view.filtered.length));
+  const offset = virt.active ? virt.start : 0;
 
   const move = (d: number) => {
     if (!list.length) return;
@@ -228,12 +281,35 @@ export function Viewer({ data, active, tabBar }: Props) {
     setShowDiag(false);
   };
 
+  /** Sélectionne la première entrée à partir de l'heure saisie. */
+  const gotoTime = (value: string) => {
+    const target = parseTimeInput(value, data.tMin);
+    if (target === null) return;
+    const idx = full.findIndex((e) => e.time !== null && (newest && !ctx ? e.time <= target : e.time >= target));
+    if (idx < 0) { say(V.toast.noTime); return; }
+    if (idx >= limit) setLimit(idx + PAGE);
+    pendingScroll.current = full[idx].id;
+    setSelectedId(full[idx].id);
+    setShowDiag(false);
+  };
+
+  // Nouveaux résultats : retour en haut de la liste
+  useEffect(() => { if (listEl.current) listEl.current.scrollTop = 0; }, [full]);
+
   // Fait défiler jusqu'à la ligne ciblée après rendu
   useEffect(() => {
-    if (pendingScroll.current === null) return;
-    const el = document.getElementById('lf-row-' + pendingScroll.current);
+    const id = pendingScroll.current;
+    if (id === null) return;
+    if (virt.active) {
+      const idx = list.findIndex((e) => e.id === id);
+      if (idx < 0) { pendingScroll.current = null; return; }
+      virt.reveal(idx);
+    }
+    const el = listEl.current?.querySelector<HTMLElement>('[data-row="' + id + '"]');
+    // En défilement virtuel, la ligne peut n'être montée qu'au rendu suivant : on réessaie alors
+    if (!el && virt.active) return;
     pendingScroll.current = null;
-    if (el) { el.scrollIntoView({ block: 'nearest' }); el.focus({ preventScroll: true }); }
+    if (el) { if (!virt.active) el.scrollIntoView({ block: 'nearest' }); el.focus({ preventScroll: true }); }
   });
 
   // Raccourcis clavier globaux (gestionnaire relu à chaque rendu via une ref)
@@ -245,10 +321,10 @@ export function Viewer({ data, active, tabBar }: Props) {
     const typing = tag === 'input' || tag === 'textarea' || tag === 'select';
     if (e.key === 'Escape') {
       if (typing) {
-        if (target?.id === 'q' && queryInput) { e.preventDefault(); clearQuery(); } else target?.blur();
+        if (target === searchEl.current && queryInput) { e.preventDefault(); clearQuery(); } else target?.blur();
         return;
       }
-      if (showDiag) { e.preventDefault(); setShowDiag(false); return; }
+      if (panel) { e.preventDefault(); setPanel(null); return; }
       if (selectedId !== null) { e.preventDefault(); setSelectedId(null); return; }
       if (contextId !== null) { e.preventDefault(); setContextId(null); }
       return;
@@ -257,7 +333,8 @@ export function Viewer({ data, active, tabBar }: Props) {
     if (e.key === '/') { e.preventDefault(); searchEl.current?.focus(); return; }
     if (e.key === 'ArrowDown' || e.key === 'j') { e.preventDefault(); move(1); return; }
     if (e.key === 'ArrowUp' || e.key === 'k') { e.preventDefault(); move(-1); return; }
-    if (e.key === 'c' && selectedId !== null) { e.preventDefault(); toggleContext(selectedId); }
+    if (e.key === 'c' && selectedId !== null) { e.preventDefault(); toggleContext(selectedId); return; }
+    if (e.key === 'b' && selectedId !== null) { e.preventDefault(); togglePin(selectedId); }
   };
   const dragRef = useRef(drag);
   dragRef.current = drag;
@@ -276,7 +353,6 @@ export function Viewer({ data, active, tabBar }: Props) {
 
   // ---------- Textes dérivés ----------
 
-  const multiDay = span > 0 && (span > 86400000 || new Date(data.tMin).getDate() !== new Date(data.tMax).getDate());
   const nErr = (data.lvTotals.error || 0) + (data.lvTotals.fatal || 0);
   const nWarn = data.lvTotals.warn || 0;
   const nIssues = issues ? issues.filter((i) => i.rule.severity !== 'low').length : 0;
@@ -292,7 +368,9 @@ export function Viewer({ data, active, tabBar }: Props) {
   const resultText = (shown !== total ? fmtNum(shown) + ' / ' + V.entries(fmtNum(total), total) : V.entries(fmtNum(total), total)) + (group ? ' · ' + V.groups(fmtNum(view.rows.length)) : '');
   const hl = view.re ? new RegExp(view.re.source, 'gi') : null;
   const sel = selectedId !== null ? E[selectedId] : null;
-  const sideOpen = showDiag || !!sel;
+  const sideOpen = !!panel || !!sel;
+  // Calculées seulement quand le panneau est ouvert
+  const facets = useMemo(() => (showStats ? computeStats(view.filtered, keys) : []), [showStats, view.filtered, keys]);
 
   return (
     <>
@@ -305,6 +383,9 @@ export function Viewer({ data, active, tabBar }: Props) {
           {span > 0 && <span className="stat stat-static"><IconClock size={13} width={2.2} />{V.over(fmtDuration(span))}</span>}
         </div>
         <div className="topbar-end">
+          <button className="btn toggle" type="button" aria-pressed={showStats} onClick={() => setPanel(showStats ? null : 'stats')} title={t.stats.buttonTitle} aria-label={t.stats.button}>
+            <IconChart /><span className="wide">{t.stats.button}</span>
+          </button>
           <button className={'btn toggle'} type="button" aria-pressed={showDiag} onClick={() => setShowDiag(!showDiag)} title={V.diagnoseTitle}>
             <IconStethoscope /><span className="wide">{V.diagnose}</span>
             {nIssues > 0 && <span className="lv lv-error" style={{ minWidth: 22 }}>{nIssues}</span>}
@@ -319,8 +400,8 @@ export function Viewer({ data, active, tabBar }: Props) {
         <div className="toolbar">
           <div className="searchbox" style={{ flex: '1 1 340px', minWidth: 0 }}>
             <IconSearch size={18} />
-            <label className="sr" htmlFor="q">{V.searchLabel}</label>
-            <input id="q" ref={searchEl} className="bare mono" type="text" autoComplete="off" spellCheck={false}
+            <label className="sr" htmlFor={uid + 'q'}>{V.searchLabel}</label>
+            <input id={uid + 'q'} ref={searchEl} className="bare mono" type="text" autoComplete="off" spellCheck={false}
               placeholder={regex ? V.regexPlaceholder : V.searchPlaceholder}
               value={queryInput} onChange={(e) => setQueryInput(e.target.value)} style={{ flex: 1, minWidth: 0 }} />
             {queryInput && (
@@ -329,13 +410,30 @@ export function Viewer({ data, active, tabBar }: Props) {
               </button>
             )}
             <button className="mini" type="button" aria-pressed={regex} onClick={() => { setRegex(!regex); resetPage(); }} aria-label={V.regex} title={V.regex}>.*</button>
+            <div className="popover-wrap" ref={help.ref}>
+              <button className="mini" type="button" aria-expanded={help.open} aria-haspopup="dialog" onClick={() => help.setOpen(!help.open)} aria-label={V.searchHelp} title={V.searchHelp}><IconHelp size={16} /></button>
+              {help.open && (
+                <div className="popover help" role="dialog" aria-label={V.searchHelp}>
+                  <span className="lbl">{V.searchHelp}</span>
+                  <dl>
+                    {V.help.map(([ex, text]) => (
+                      <div key={ex}>
+                        <dt><button type="button" className="fv mono" onClick={() => { setSearch(ex, false); help.setOpen(false); searchEl.current?.focus(); }}>{ex}</button></dt>
+                        <dd>{text}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <span className="muted" style={{ fontSize: 12.5, lineHeight: 1.45 }}>{V.helpRegex}</span>
+                </div>
+              )}
+            </div>
           </div>
           <div className="searchbox" style={{ flex: '0 1 230px', minWidth: 150 }}>
             <IconSource />
-            <label className="sr" htmlFor="src">{V.sourceLabel}</label>
-            <input id="src" className="bare mono" type="text" list="src-list" autoComplete="off" spellCheck={false} placeholder={V.sourcePlaceholder}
+            <label className="sr" htmlFor={uid + 'src'}>{V.sourceLabel}</label>
+            <input id={uid + 'src'} className="bare mono" type="text" list={uid + 'srcs'} autoComplete="off" spellCheck={false} placeholder={V.sourcePlaceholder}
               value={source} onChange={(e) => { setSource(e.target.value); resetPage(); setContextId(null); }} style={{ flex: 1, minWidth: 0, fontSize: 13 }} />
-            <datalist id="src-list">
+            <datalist id={uid + 'srcs'}>
               {data.sources.map((so) => <option key={so.value} value={so.value}>{so.value + ' (' + fmtNum(so.count) + ')'}</option>)}
             </datalist>
           </div>
@@ -361,6 +459,7 @@ export function Viewer({ data, active, tabBar }: Props) {
           <DisplaySettings />
         </div>
 
+        {view.slow && <span role="alert" className="alert" style={{ fontSize: 13, flex: 'none' }}>{V.regexSlow}</span>}
         {view.err && <span role="alert" className="alert" style={{ fontSize: 13, flex: 'none' }}>{V.regexInvalid(view.err)}</span>}
 
         <div className="filters">
@@ -374,13 +473,26 @@ export function Viewer({ data, active, tabBar }: Props) {
               </button>
             );
           })}
+          {pins.size > 0 && (
+            <button className="chip" type="button" aria-pressed={onlyPins} title={V.pinnedTitle} onClick={() => { setOnlyPins(!onlyPins); resetPage(); setContextId(null); }}>
+              <IconPin size={14} />{V.pinned}<span className="cnt">{fmtNum(pins.size)}</span>
+            </button>
+          )}
           {pills.map((pl) => (
             <button key={pl.key} className="pill" type="button" onClick={pl.clear} aria-label={pl.aria} title={V.removeFilter}>
               {pl.label} <b>{pl.value}</b><IconClose size={14} width={2.4} />
             </button>
           ))}
           {pills.length > 1 && <button className="btn btn-ghost btn-sm" type="button" onClick={resetFilters}>{V.clearAll}</button>}
-          <span style={{ marginLeft: 'auto', fontSize: 13, color: 'var(--text-2)' }}>{resultText}</span>
+          <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            {span > 0 && (
+              <label className="goto hide-sm" title={V.gotoTime}>
+                <IconClock size={14} /><span className="sr">{V.gotoTime}</span>
+                <input key={ui.tz} type={multiDay ? 'datetime-local' : 'time'} step={1} defaultValue={toTimeInput(data.tMin, multiDay)} onChange={(e) => gotoTime(e.target.value)} />
+              </label>
+            )}
+            <span style={{ fontSize: 13, color: 'var(--text-2)' }}>{resultText}</span>
+          </span>
         </div>
 
         {view.hist && (
@@ -400,27 +512,36 @@ export function Viewer({ data, active, tabBar }: Props) {
                 <button className="btn btn-sm" type="button" onClick={() => { pendingScroll.current = ctx.id; setContextId(null); }}>{V.back}</button>
               </div>
             )}
-            <div className={'list' + (wrap ? ' wrap' : '') + (multiDay ? ' multiday' : '') + (ui.lineNumbers ? '' : ' nolines')}>
+            <div ref={listEl} className={'list' + (wrap ? ' wrap' : '') + (ui.lineNumbers ? '' : ' nolines')} style={{ '--cols': cols } as CSSProperties}>
               <div className="row head" aria-hidden="true">
-                <span className="c-n">{V.cols.n}</span><span>{V.cols.time}</span><span>{V.cols.level}</span><span className="c-s">{V.cols.source}</span><span>{V.cols.message}</span>
+                {ui.lineNumbers && <span className="c-n">{V.cols.n}</span>}<span>{V.cols.time}</span>{ui.delta && <span className="c-d">{V.cols.delta}</span>}<span>{V.cols.level}</span>{data.merged && <span className="c-f">{V.cols.file}</span>}<span className="c-s">{V.cols.source}</span><span>{V.cols.message}</span>
               </div>
-              {list.map((e) => {
+              {virt.active && <div aria-hidden="true" style={{ height: virt.start * virt.rowH }} />}
+              {windowed.map((e, k) => {
                 let msg = displayMsg(e, L);
                 if (msg.length > 1500) msg = msg.slice(0, 1500) + '…';
                 if (!wrap) msg = msg.replace(/\r?\n/g, ' ↵ ');
                 const gi = !ctx && view.groupInfo ? view.groupInfo.get(e.id) : undefined;
                 const rule = e.lv === 'fatal' || e.lv === 'error' || e.lv === 'warn' ? diagnose(e)[0] : undefined;
-                let cls = 'row r-' + e.lv + (selectedId === e.id ? ' sel' : '');
+                let cls = 'row r-' + e.lv + ((offset + k) % 2 ? '' : ' alt') + (selectedId === e.id ? ' sel' : '');
                 if (ctx) { if (e.id === ctx.id) cls += ' ctx-target'; else if (!filteredSet?.has(e.id)) cls += ' dim'; }
                 return (
-                  <button key={e.id} type="button" id={'lf-row-' + e.id} className={cls}
+                  <button key={e.id} type="button" data-row={e.id} className={cls}
                     onClick={() => { setSelectedId(selectedId === e.id ? null : e.id); setShowDiag(false); }}
                     title={e.time !== null ? fmtFull(e.time, e.timeOnly) : V.noTime}>
-                    <span className="c-n">{e.n}</span>
+                    {ui.lineNumbers && <span className="c-n">{e.n}</span>}
                     <span className="c-t">{e.time !== null ? (multiDay ? fmtClockD(e.time) : fmtClock(e.time)) : '—'}</span>
+                    {ui.delta && (() => {
+                      // Écart avec la ligne affichée juste au-dessus
+                      const prev = offset + k > 0 ? list[offset + k - 1] : null;
+                      const d = prev && prev.time !== null && e.time !== null ? Math.abs(e.time - prev.time) : null;
+                      return <span className={'c-d' + (d !== null && d >= gapBig ? ' big' : '')}>{d === null ? '' : fmtDelta(d)}</span>;
+                    })()}
                     <span><span className={'lv lv-' + e.lv} aria-label={t.levels[e.lv]}>{LV_SHORT[e.lv]}</span></span>
+                    {data.merged && <span className="c-f" title={e.file}>{e.file}</span>}
                     <span className="c-s">{e.source || ''}</span>
                     <span className="c-m">
+                      {pins.has(e.id) && <span className="pin-mark" title={V.pinned}><IconPin size={13} /></span>}
                       {rule && <span className="diag-dot" style={{ background: SEV_COLOR[rule.severity] }} title={rule.title[L]} />}
                       {gi && gi.count > 1 && <span className="gcount">×{fmtNum(gi.count)}</span>}
                       {highlight(msg, hl).map((sg, i) => (sg.hit ? <span key={i} className="hit">{sg.t}</span> : <span key={i}>{sg.t}</span>))}
@@ -429,6 +550,7 @@ export function Viewer({ data, active, tabBar }: Props) {
                   </button>
                 );
               })}
+              {virt.active && <div aria-hidden="true" style={{ height: (list.length - virt.end) * virt.rowH }} />}
               {list.length === 0 && (
                 <div className="empty-list">
                   <IconSearchEmpty size={36} stroke="var(--faint)" width={1.6} />
@@ -446,9 +568,10 @@ export function Viewer({ data, active, tabBar }: Props) {
               <span><kbd>↑</kbd> <kbd>↓</kbd> {V.keys.navigate}</span>
               <span><kbd>/</kbd> {V.keys.search}</span>
               <span><kbd>c</kbd> {V.keys.context}</span>
+              <span><kbd>b</kbd> {V.keys.pin}</span>
               <span><kbd>Esc</kbd> {V.keys.close}</span>
               <span style={{ marginLeft: 'auto' }}>
-                {ctx ? '' : V.shown(fmtNum(Math.min(limit, view.rows.length)), view.rows.length > limit ? fmtNum(view.rows.length) : null)}
+                {ctx ? '' : V.shown(fmtNum(list.length), hasMore ? fmtNum(view.rows.length) : null)}
               </span>
             </div>
           </section>
@@ -458,11 +581,20 @@ export function Viewer({ data, active, tabBar }: Props) {
               <button type="button" className={'resizer' + (resizing ? ' active' : '')} aria-label={t.detail.resize} title={t.detail.resize}
                 onPointerDown={startResize}
                 onKeyDown={(e) => { if (e.key === 'ArrowLeft') { e.preventDefault(); nudgeSide(32); } if (e.key === 'ArrowRight') { e.preventDefault(); nudgeSide(-32); } }} />
-              <button className="sheet-backdrop" type="button" aria-label={t.detail.close} onClick={() => { setShowDiag(false); setSelectedId(null); }} />
-              <aside className="panel side" style={{ width: sideWidth }} aria-label={showDiag ? t.diag.overviewTitle : t.detail.aria}>
+              <button className="sheet-backdrop" type="button" aria-label={t.detail.close} onClick={() => { setPanel(null); setSelectedId(null); }} />
+              <aside className="panel side" style={{ width: sideWidth }} aria-label={showDiag ? t.diag.overviewTitle : showStats ? t.stats.title : t.detail.aria}>
                 {showDiag
-                  ? <DiagnosticPanel issues={issues} activeId={issueId} onShow={showIssue} onClose={() => setShowDiag(false)} />
-                  : sel && (
+                  ? <DiagnosticPanel issues={issues} activeId={issueId} onShow={showIssue} onClose={() => setShowDiag(false)}
+                    onCopyReport={() => copy(buildReport(data, issues ?? [], L, t), t.report.copied)}
+                    onDownloadReport={() => download(data.fileName.replace(/\.[^./]+$/, '') + t.report.suffix + '.md', buildReport(data, issues ?? [], L, t), 'text/markdown')} />
+                  : showStats
+                    ? <StatsPanel facets={facets} total={view.filtered.length} onClose={() => setPanel(null)}
+                      onPick={(_f, r) => {
+                        if (r.term) addTerm(r.term);
+                        else if (r.sample) setSearch(escapeRe(r.sample.msg.slice(0, 120)).replace(/\d+/g, '\\d+'), true);
+                        say(V.toast.search(r.value.length > 60 ? r.value.slice(0, 60) + '…' : r.value));
+                      }} />
+                    : sel && (
                     <DetailPanel
                       entry={sel}
                       group={!ctx && view.groupInfo ? view.groupInfo.get(sel.id) ?? null : null}
@@ -474,7 +606,11 @@ export function Viewer({ data, active, tabBar }: Props) {
                       onSource={() => { setSource(sel.source || ''); resetPage(); setContextId(null); say(V.toast.source(sel.source || '')); }}
                       onSimilar={() => { setSearch(escapeRe(sel.msg.slice(0, 120)).replace(/\d+/g, '\\d+'), true); say(V.toast.similar); }}
                       onCopy={() => copy(sel.raw, V.toast.entryCopied)}
-                      onSearchValue={(v) => { setSearch(v, false); say(V.toast.search(v.length > 60 ? v.slice(0, 60) + '…' : v)); }}
+                      onSearchValue={(v) => { setSearch(quote(v), false); say(V.toast.search(v.length > 60 ? v.slice(0, 60) + '…' : v)); }}
+                      onExcludeValue={(v) => { addTerm('-' + quote(v)); say(V.toast.excluded(v.length > 60 ? v.slice(0, 60) + '…' : v)); }}
+                      onExcludeSource={() => { addTerm('-source:' + quote(sel.source || '')); setSelectedId(null); say(V.toast.excluded(sel.source || '')); }}
+                      pinned={pins.has(sel.id)}
+                      onPin={() => togglePin(sel.id)}
                     />
                   )}
               </aside>

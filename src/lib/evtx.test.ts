@@ -1,0 +1,46 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { parseEvtx } from './windows';
+import { buildResult } from './parse';
+import { diagnose } from './diagnose';
+import { winMessage } from './winEvents';
+
+describe('décodeur .evtx sur un vrai fichier', () => {
+  const b = readFileSync(new URL('./fixtures/security.evtx', import.meta.url));
+  const buf = b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
+
+  it('lit tous les événements sans erreur', async () => {
+    const steps: number[] = [];
+    const r = await parseEvtx(buf, 1000, (p) => steps.push(p));
+    expect(r.errors).toBe(0);
+    expect(r.truncated).toBe(false);
+    const E = buildResult(r.records, false).entries;
+    expect(E).toHaveLength(7);
+    expect(E.every((e) => e.format === 'windows' && e.source === 'Microsoft-Windows-Security-Auditing')).toBe(true);
+    expect(new Date(E[0].time!).toISOString()).toBe('2016-06-29T15:24:34.346Z');
+    expect(E.map((e) => e.win!.id)).toEqual(expect.arrayContaining(['4625', '4776', '5152']));
+    // Numéros d'enregistrement croissants, XML brut reconstitué
+    expect(E.map((e) => e.n)).toEqual(E.map((e) => e.n).sort((x, y) => x - y));
+    expect(E[0].raw).toMatch(/^<Event xmlns=.*<\/Event>$/);
+  });
+
+  it('extrait les données, le niveau et le diagnostic d’un échec de connexion', async () => {
+    const E = buildResult((await parseEvtx(buf, 1000)).records, false).entries;
+    const e = E.find((x) => x.win!.id === '4625')!;
+    expect(e.lv).toBe('warn'); // mot-clé « échec de l'audit »
+    expect(e.win!.data.TargetUserName).toBeTruthy();
+    expect(e.win!.data.Status).toMatch(/^0x/i);
+    expect(diagnose(e)[0].id).toBe('win-logon-failure');
+    expect(winMessage(e.win!, 'fr')).toMatch(/Échec d’ouverture de session pour/);
+  });
+
+  it('s’arrête à la limite demandée', async () => {
+    const r = await parseEvtx(buf, 3);
+    expect(r.records).toHaveLength(3);
+    expect(r.truncated).toBe(true);
+  });
+
+  it('refuse un fichier sans en-tête evtx', async () => {
+    await expect(parseEvtx(new ArrayBuffer(4096), 10)).rejects.toThrow();
+  });
+});

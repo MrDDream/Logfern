@@ -27,28 +27,44 @@ le drapeau en haut à droite.
 
 ## Points forts
 
-- **Détection automatique du format** : texte avec niveaux, JSON lines, logfmt, syslog, journaux d’accès web, IIS et journaux Windows, même mélangés dans un fichier.
+- **Détection automatique du format** : texte avec niveaux, JSON lines, logfmt, syslog, journaux d’accès web, de conteneurs, de bases de données et journaux Windows, même mélangés dans un fichier.
 - **Journaux Windows en natif** : ouvrez directement les `.evtx` (décodeur binaire intégré), ou les exports de l’Observateur d’événements (CSV, TXT, XML) et `Get-WinEvent | ConvertTo-Json`. Les événements courants ont un message lisible et traduit, et une vue structurée (ID, fournisseur, journal, ordinateur, utilisateur, données).
-- **Diagnostic** : plus de 40 règles intégrées pour Windows, Linux, serveurs web, applications et bases de données (services qui plantent, redémarrages inattendus, échecs de connexion, OOM killer, disque plein, force brute SSH, certificats TLS, erreurs 5xx, pools de connexions, interblocages…). Chacune explique ce que ça veut dire, liste quoi vérifier avec des commandes prêtes à l’emploi et propose des liens de recherche. La vue **Diagnostic** résume les problèmes du fichier et filtre leurs entrées en un clic.
-- **Filtrer en un geste** : recherche texte ou regex avec surlignage, puces de niveau (un clic isole un niveau, les suivants en ajoutent), filtre de source avec suggestions, période glissée sur l’histogramme.
-- **Voir l’essentiel** : regroupement des messages qui ne diffèrent que par des nombres, identifiants ou valeurs hexadécimales, avec leur nombre et leur période.
-- **Remonter le fil** : affichage des lignes autour d’une entrée, filtres ignorés, lignes non correspondantes grisées.
-- **Confortable à lire** : thèmes sombre et clair, espacement, taille du texte et police réglables, numéros de ligne optionnels, panneau de détail redimensionnable, navigation au clavier.
-- **Plusieurs fichiers à la fois** : ouvrez ou déposez plusieurs fichiers ; chacun a son onglet, avec ses propres filtres et sa sélection.
-- **Gros fichiers** : jusqu’à 250 000 entrées, avec une barre de progression pendant la lecture et l’analyse.
-- **Confidentiel par conception** : pas de serveur, pas de compte, pas de pistage, polices embarquées. Les liens de recherche ne s’ouvrent qu’au clic, et la requête est nettoyée des données personnelles (IP, e-mails, identifiants, chemins utilisateur).
+- **Diagnostic** : près de 60 règles intégrées pour Windows, Linux, conteneurs et Kubernetes, serveurs web, applications et bases de données (services qui plantent, redémarrages inattendus, échecs de connexion, OOM killer, disque plein, force brute SSH, certificats TLS, erreurs 5xx, images introuvables, pools de connexions, interblocages…). Chacune explique ce que ça veut dire, liste quoi vérifier avec des commandes prêtes à l’emploi et propose des liens de recherche. La vue **Diagnostic** résume les problèmes du fichier, filtre leurs entrées en un clic et exporte un rapport Markdown.
+- **Une recherche qui suit vos besoins** : tapez des mots (tous requis), des `"phrases exactes"`, des `-exclusions` et des filtres par champ comme `level:>=warn`, `source:nginx` ou `status:>=500` ; ou passez en expression régulière. Puces de niveau, filtre de source avec suggestions et période glissée sur l’histogramme complètent le tout.
+- **Plusieurs fichiers à la fois** : ouvrez ou déposez plusieurs fichiers (ou un `.zip`) ; chacun a son onglet et ses propres filtres. **Tous les fichiers** les fusionne en une seule frise pour corréler, par exemple, une erreur d’application avec le journal système.
+- **Statistiques** : sources, messages, IP, chemins, statuts HTTP ou ID d’événements les plus fréquents parmi les entrées filtrées ; un clic filtre sur la valeur.
+- **Voir l’essentiel** : regroupement des messages qui ne diffèrent que par des nombres ou identifiants, épingles, écart avec la ligne précédente, saut à une heure, lignes autour d’une entrée.
+- **Confortable à lire** : thèmes sombre et clair, espacement, taille du texte et police réglables, heure locale ou UTC, panneau de détail redimensionnable, navigation au clavier.
+- **Gros fichiers** : jusqu’à 250 000 entrées. L’analyse tourne en arrière-plan et la liste défile en continu : la page reste fluide.
+- **Fonctionne hors ligne** : installable ; une fois chargée, l’application tourne sans connexion.
+- **Confidentiel par conception** : pas de serveur, pas de compte, pas de pistage, polices embarquées. Une politique de sécurité (`connect-src 'none'`) fait refuser par le navigateur lui-même toute requête réseau de la page. Les liens de recherche ne s’ouvrent qu’au clic, et la requête est nettoyée des données personnelles (IP, e-mails, identifiants, chemins utilisateur).
 
 ## Formats reconnus
 
 | Famille | Détails |
 | --- | --- |
 | Texte | `date niveau [thread] logger - message`, traces de pile Java/Python rattachées à l’entrée |
-| JSON lines | pino / bunyan (niveaux numériques), accès Caddy, enveloppe Docker `json-file` |
+| JSON lines | pino / bunyan (niveaux numériques), accès Caddy et Traefik, Docker `json-file`, `journalctl -o json`, AWS CloudTrail |
 | logfmt | `time=… level=… msg=…` |
-| Syslog | RFC 3164, RFC 5424, `journalctl -o short-iso` |
-| Accès web | Nginx / Apache *combined*, IIS (W3C `#Fields:`) |
+| Syslog | RFC 3164, RFC 5424, `journalctl -o short-iso`, HAProxy |
+| Web | accès Nginx / Apache *combined*, journal d’erreurs Apache, IIS (W3C `#Fields:`) |
+| Conteneurs | journaux de conteneurs Kubernetes (CRI), klog (kubelet, serveur d’API) |
+| Bases de données | journaux d’erreurs PostgreSQL, MySQL / MariaDB |
+| Mobile | logcat Android (`threadtime`, `brief`) |
 | Windows | `.evtx` natif, exports CSV / TXT / XML de l’Observateur d’événements, JSON PowerShell |
-| Compression | `.gz` (décompressé dans le navigateur) |
+| Archives | `.gz` et `.zip` (décompressés dans le navigateur) |
+
+## Syntaxe de recherche
+
+| Exemple | Signification |
+| --- | --- |
+| `error timeout` | entrées contenant les deux mots |
+| `"connection refused"` | phrase exacte |
+| `-healthcheck` | exclure un mot |
+| `level:error` · `level:>=warn` | un niveau, ou ce niveau et au-dessus |
+| `source:nginx` · `-source:cron` | filtrer ou exclure une source |
+| `status:>=500` · `method:POST` | tout champ du fichier (`:` contient, `:=` égal, `>` `>=` `<` `<=` comparent) |
+| `file:app.log` | un fichier, dans la vue fusionnée |
 
 ## Raccourcis clavier
 
@@ -57,27 +73,38 @@ le drapeau en haut à droite.
 | `↑` `↓` ou `j` `k` | Passer d’une entrée à l’autre |
 | `/` | Aller à la recherche |
 | `c` | Afficher le contexte de l’entrée sélectionnée |
+| `b` | Épingler ou désépingler l’entrée sélectionnée |
 | `Échap` | Fermer le panneau / effacer la recherche |
+| `←` `→` sur un onglet | Changer de fichier ; `Suppr` le ferme |
 
 ## Lancer en local
 
 ```bash
 npm install
 npm run dev        # serveur de développement
+npm run lint       # oxlint
 npm test           # tests unitaires et d’interface (Vitest + jsdom)
 npm run build      # vérification de types + build statique dans dist/
+npm run e2e        # tests navigateur sur le build (Playwright)
 ```
 
-Le build est un site statique : hébergez `dist/` où vous voulez. Chaque push sur `main` lance les tests
-et publie sur GitHub Pages (`.github/workflows/deploy.yml`).
+Le build est un site statique : hébergez `dist/` où vous voulez. Chaque push sur `main` lance le lint,
+les tests unitaires, le build et les tests navigateur, puis publie sur GitHub Pages
+(`.github/workflows/deploy.yml`).
 
 ## Ajouter une règle de diagnostic
 
 Les règles sont dans `src/lib/diagnose.ts`. Une règle a un `id`, une `platform`, une `severity`, un
 `test` (fournisseur Windows + ID d’événements, ou expression régulière sur le message), un titre, une
 explication et une liste d’étapes en anglais et en français, et une `query` pour les liens de
-recherche. Ajoutez un cas de test dans `src/lib/parse.test.ts`.
+recherche. Ajoutez une ligne d’exemple à la table de
+`src/lib/diagnose.test.ts` : chaque règle doit en avoir une.
 
 ## Technologies
 
-React 19, TypeScript, Vite, Vitest. Aucun backend.
+React 19, TypeScript, Vite, Vitest, Playwright. Aucun backend, aucune dépendance d’exécution hormis React et les polices embarquées.
+
+## Licence
+
+[MIT](LICENSE). Le fichier de test `src/lib/fixtures/security.evtx` vient du projet
+[evtx](https://github.com/omerbenamram/evtx) (Apache-2.0).

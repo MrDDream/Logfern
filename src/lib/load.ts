@@ -1,8 +1,8 @@
 // Chargement d'un fichier ou d'un texte collé → données prêtes à afficher.
 // Tout se passe dans le navigateur : aucun octet n'est envoyé sur le réseau.
 
-import { buildResult, decodeText, parseAllAsync } from './parse';
-import { parseEvtx, tryWindowsText } from './windows';
+import { buildResult, decodeText, parseAllAsync, tryCloudTrail } from './parse';
+import { looksLikeWindowsXml, parseEvtx, tryWindowsText } from './windows';
 import { MAX_LINES, type FileKind, type Format, type LevelKey, type LogEntry, type ParseResult } from './types';
 
 export interface SourceOption { value: string; count: number }
@@ -12,7 +12,8 @@ export type Notice =
   | { code: 'truncated'; max: number }
   | { code: 'evtxTruncated'; max: number }
   | { code: 'evtxErrors'; count: number }
-  | { code: 'evtxTruncatedErrors'; max: number; count: number };
+  | { code: 'evtxTruncatedErrors'; max: number; count: number }
+  | { code: 'merged'; files: number };
 
 export interface LoadedData {
   entries: LogEntry[];
@@ -26,9 +27,11 @@ export interface LoadedData {
   /** Type global reconnu (exports Windows…), sinon null : on décrit les formats détectés. */
   kind: FileKind | null;
   notice: Notice | null;
+  /** Vue fusionnée de plusieurs fichiers (chaque entrée porte alors `file`). */
+  merged?: boolean;
 }
 
-export type LoadErrorCode = 'unreadable' | 'notText' | 'empty' | 'encoding' | 'evtx';
+export type LoadErrorCode = 'unreadable' | 'notText' | 'empty' | 'encoding' | 'evtx' | 'zip';
 
 /** Erreur de chargement porteuse d'un code, traduit par l'interface. */
 export class LoadError extends Error {
@@ -36,6 +39,9 @@ export class LoadError extends Error {
     super(code + ': ' + file + (detail ? ' (' + detail + ')' : ''));
   }
 }
+
+/** Levée dans un worker quand le fichier doit être analysé côté page (XML Windows : il faut DOMParser). */
+export class NeedsMainThread extends Error {}
 
 export type ProgressCode = 'reading' | 'analysing' | 'decodingEvtx';
 /** Étape de chargement (traduite par l'interface) ; `pct` de 0 à 1, null si inconnu. */
@@ -45,7 +51,7 @@ export type Progress = (step: ProgressStep) => void;
 /** Laisse le navigateur peindre l'indicateur de chargement avant un calcul lourd. */
 const nextFrame = () => new Promise<void>((resolve) => setTimeout(resolve, 40));
 
-function finish(res: ParseResult, name: string, size: number, kind: FileKind | null, notice: Notice | null): LoadedData {
+export function toLoadedData(res: ParseResult, name: string, size: number, kind: FileKind | null, notice: Notice | null): LoadedData {
   if (!res.entries.length) throw new LoadError('empty', name);
   const srcKeys = Object.keys(res.src).sort((a, b) => res.src[b] - res.src[a]);
   return {
@@ -58,13 +64,16 @@ function finish(res: ParseResult, name: string, size: number, kind: FileKind | n
 export async function loadText(text: string, name: string, size: number, progress: Progress): Promise<LoadedData> {
   const nul = (text.slice(0, 4000).match(/\u0000/g) || []).length;
   if (nul > 8) throw new LoadError('notText', name);
+  if (typeof DOMParser === 'undefined' && looksLikeWindowsXml(text.slice(0, 4000))) throw new NeedsMainThread();
   const step = (pct: number | null) => progress({ code: 'analysing', file: name, size, pct });
   step(0);
   await nextFrame();
   let win = null;
   try { win = tryWindowsText(text, MAX_LINES); } catch { win = null; }
-  const res = win ? buildResult(win.records, win.truncated) : await parseAllAsync(text, step);
-  return finish(res, name, size, win?.kind ?? null, res.truncated ? { code: 'truncated', max: MAX_LINES } : null);
+  const trail = win ? null : tryCloudTrail(text, MAX_LINES);
+  const doc = win ?? trail;
+  const res = doc ? buildResult(doc.records, doc.truncated) : await parseAllAsync(text, step);
+  return toLoadedData(res, name, size, win?.kind ?? (trail ? 'cloudtrail' : null), res.truncated ? { code: 'truncated', max: MAX_LINES } : null);
 }
 
 async function loadBuffer(buf: ArrayBuffer, name: string, size: number, progress: Progress): Promise<LoadedData> {
@@ -79,7 +88,7 @@ async function loadBuffer(buf: ArrayBuffer, name: string, size: number, progress
     if (r.truncated && r.errors) notice = { code: 'evtxTruncatedErrors', max: MAX_LINES, count: r.errors };
     else if (r.truncated) notice = { code: 'evtxTruncated', max: MAX_LINES };
     else if (r.errors) notice = { code: 'evtxErrors', count: r.errors };
-    return finish(buildResult(r.records, r.truncated), name, size, 'evtx', notice);
+    return toLoadedData(buildResult(r.records, r.truncated), name, size, 'evtx', notice);
   }
   let text: string;
   try { text = decodeText(buf); } catch { throw new LoadError('encoding', name); }

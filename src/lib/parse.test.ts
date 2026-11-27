@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { groupKey, highlight, normLevel, parseAll, parseAllAsync, parseDate, parseLine } from './parse';
+import { buildResult, groupKey, highlight, normLevel, parseAll, parseAllAsync, parseDate, parseLine } from './parse';
 import { tryWindowsText } from './windows';
 import { makeSample } from './samples';
 import { computeView, ALL_LEVELS } from './view';
@@ -46,6 +46,15 @@ describe('parseLine', () => {
     const r = parseLine('{"log":"2026-11-27T10:12:03Z WARN cache plein\\n","stream":"stderr","time":"2026-11-27T10:12:03.5Z"}');
     expect(r.level).toBe('warn');
     expect(r.msg).toBe('cache plein');
+  });
+
+  it('journald (journalctl -o json)', () => {
+    const r = parseLine('{"__REALTIME_TIMESTAMP":"1764238323000000","PRIORITY":"3","_SYSTEMD_UNIT":"nginx.service","SYSLOG_IDENTIFIER":"nginx","MESSAGE":"bind() to 0.0.0.0:80 failed"}');
+    expect(r.format).toBe('syslog');
+    expect(r.time).toBe(1764238323000);
+    expect(r.level).toBe('error');
+    expect(r.source).toBe('nginx');
+    expect(r.msg).toBe('bind() to 0.0.0.0:80 failed');
   });
 
   it('logfmt', () => {
@@ -126,7 +135,7 @@ describe('Windows', () => {
 
 describe('vue filtrée', () => {
   const res = parseAll(makeSample('text', 'fr').text);
-  const base = { query: '', regex: false, levels: ALL_LEVELS(), source: '', range: null, group: false, newest: false, issue: null };
+  const base = { query: '', regex: false, levels: ALL_LEVELS(), source: '', range: null, group: false, newest: false, issue: null, lang: 'en' as const, keys: new Set<string>(), pins: null };
 
   it('filtre par texte et par niveau', () => {
     const v = computeView(res.entries, res.tMin, res.tMax, { ...base, query: 'postgres' });
@@ -135,6 +144,16 @@ describe('vue filtrée', () => {
     const lv = { ...ALL_LEVELS(), info: false };
     const v2 = computeView(res.entries, res.tMin, res.tMax, { ...base, levels: lv });
     expect(v2.filtered.some((e) => e.lv === 'info')).toBe(false);
+  });
+
+  it('cherche aussi dans le message Windows traduit', () => {
+    const xml = '<Events><Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Service Control Manager"/><EventID>7031</EventID><Level>2</Level><TimeCreated SystemTime="2026-05-21T09:32:26.718Z"/></System><EventData><Data Name="param1">Agent One</Data><Data Name="param2">1</Data><Data Name="param3">60000</Data></EventData></Event></Events>';
+    const win = tryWindowsText(xml, 10);
+    if (!win) return; // DOMParser absent hors navigateur : couvert par le test d'interface
+    const E = buildResult(win.records, false).entries;
+    const fr = computeView(E, 0, 0, { ...base, query: 'façon inattendue', lang: 'fr' });
+    expect(fr.filtered).toHaveLength(1);
+    expect(computeView(E, 0, 0, { ...base, query: 'façon inattendue', lang: 'en' }).filtered).toHaveLength(0);
   });
 
   it('signale une regex invalide sans planter', () => {

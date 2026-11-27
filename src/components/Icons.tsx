@@ -42,3 +42,7 @@ export const IconStethoscope = icon(<><path d="M5 3v6a5 5 0 0 0 10 0V3" /><path 
 export const IconExternal = icon(<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />);
 export const IconChevron = icon(<path d="m9 6 6 6-6 6" />);
 export const IconShield = icon(<path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z" />);
+export const IconPin = icon(<path d="M12 17v5M8 3h8l-1 6 3 4H6l3-4z" />);
+export const IconMinus = icon(<><circle cx="12" cy="12" r="9" /><path d="M8 12h8" /></>);
+export const IconHelp = icon(<><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.5 2.5 0 1 1 3.6 2.2c-.7.4-1.1 1-1.1 1.8M12 17h0" /></>);
+export const IconChart = icon(<path d="M4 20V10M10 20V4M16 20v-7M21 20H3" />);

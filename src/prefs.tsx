@@ -2,7 +2,7 @@
 // Par défaut : anglais et mode sombre.
 
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { setFormatLang, type Lang } from './lib/format';
+import { setFormatLang, setFormatTz, type Lang } from './lib/format';
 import { en, type Dict } from './i18n/en';
 import { fr } from './i18n/fr';
 
@@ -18,10 +18,14 @@ export interface UiPrefs {
   textSize: TextSize;
   font: LogFont;
   lineNumbers: boolean;
+  /** Fuseau d'affichage des heures. */
+  tz: 'local' | 'utc';
+  /** Colonne « écart avec la ligne précédente ». */
+  delta: boolean;
 }
 
-export const DEFAULT_DISPLAY: Pick<UiPrefs, 'density' | 'textSize' | 'font' | 'lineNumbers'> = {
-  density: 'comfortable', textSize: 'm', font: 'jetbrains', lineNumbers: true,
+export const DEFAULT_DISPLAY: Pick<UiPrefs, 'density' | 'textSize' | 'font' | 'lineNumbers' | 'tz' | 'delta'> = {
+  density: 'comfortable', textSize: 'm', font: 'jetbrains', lineNumbers: true, tz: 'local', delta: false,
 };
 const DEFAULTS: UiPrefs = { lang: 'en', theme: 'dark', ...DEFAULT_DISPLAY };
 const KEY = 'logfern.ui';
@@ -51,12 +55,15 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
   const [prefs, setPrefs] = useState<UiPrefs>(load);
   // Les fonctions de formatage lisent la langue de façon synchrone
   setFormatLang(prefs.lang);
+  setFormatTz(prefs.tz);
 
   useEffect(() => {
     try { localStorage.setItem(KEY, JSON.stringify(prefs)); } catch { /* stockage indisponible */ }
     const root = document.documentElement;
     root.lang = prefs.lang;
+    document.title = DICTS[prefs.lang].docTitle;
     root.dataset.theme = prefs.theme;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', prefs.theme === 'light' ? '#F4F6F5' : '#0D1012');
     const size = SIZE[prefs.textSize];
     root.style.setProperty('--log-size', size + 'px');
     root.style.setProperty('--log-line', Math.round(size * 1.55) + 'px');

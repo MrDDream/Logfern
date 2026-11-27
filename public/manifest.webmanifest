@@ -1,0 +1,13 @@
+{
+  "name": "logfern",
+  "short_name": "logfern",
+  "description": "Log viewer that runs entirely in your browser.",
+  "start_url": ".",
+  "scope": ".",
+  "display": "standalone",
+  "background_color": "#0D1012",
+  "theme_color": "#0D1012",
+  "icons": [
+    { "src": "favicon.svg", "type": "image/svg+xml", "sizes": "any", "purpose": "any" }
+  ]
+}

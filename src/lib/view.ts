@@ -1,10 +1,14 @@
 // Vue filtrée : recherche, niveaux, source, période, regroupement et histogramme.
 
 import { groupKey } from './parse';
-import { escapeRe } from './format';
+import type { Lang } from './format';
+import { displayMsg } from './display';
+import { matchQuery, parseQuery } from './query';
 import { LEVELS, type LevelKey, type LogEntry } from './types';
 
 export const HIST_N = 80;
+/** Temps maximal accordé au filtrage par expression régulière. */
+const REGEX_BUDGET_MS = 1500;
 
 export interface Filters {
   query: string;
@@ -16,6 +20,12 @@ export interface Filters {
   newest: boolean;
   /** Entrées d'un problème détecté par le diagnostic (null = pas de filtre). */
   issue: Set<number> | null;
+  /** Langue d'affichage : la recherche porte aussi sur le message traduit. */
+  lang: Lang;
+  /** Champs présents dans le fichier, pour la syntaxe `champ:valeur`. */
+  keys: ReadonlySet<string>;
+  /** Entrées épinglées à afficher seules (null = pas de filtre). */
+  pins: ReadonlySet<number> | null;
 }
 
 export interface GroupInfo { e: LogEntry; count: number; first: number | null; last: number | null }
@@ -23,8 +33,11 @@ export interface Bucket { e: number; w: number; o: number }
 export interface Histogram { B: Bucket[]; w: number; max: number }
 
 export interface View {
+  /** Motif à surligner dans les messages. */
   re: RegExp | null;
   err: string | null;
+  /** Vrai si le filtrage par regex a été interrompu car trop lent (résultats partiels). */
+  slow: boolean;
   /** Nombre d'entrées par niveau, une fois les autres filtres appliqués (pour les puces). */
   counts: Record<LevelKey, number>;
   filtered: LogEntry[];
@@ -40,19 +53,29 @@ export const ALL_LEVELS = (): Record<LevelKey, boolean> =>
 export function computeView(entries: LogEntry[], tMin: number, tMax: number, f: Filters): View {
   let re: RegExp | null = null;
   let err: string | null = null;
-  if (f.query) {
-    try { re = new RegExp(f.regex ? f.query : escapeRe(f.query), 'i'); }
+  // Mode regex : tout le texte saisi est une expression ; sinon, recherche avancée (query.ts)
+  if (f.query && f.regex) {
+    try { re = new RegExp(f.query, 'i'); }
     catch (e) { err = (e as Error).message; re = null; }
   }
+  const q = f.query && !f.regex ? parseQuery(f.query, f.keys) : null;
   const counts = {} as Record<LevelKey, number>;
   LEVELS.forEach((l) => { counts[l] = 0; });
   const filtered: LogEntry[] = [];
   const timed: LogEntry[] = [];
   const srcQ = f.source.trim().toLowerCase();
+  let slow = false;
+  const guard = !!re && f.regex;
+  const t0 = guard ? performance.now() : 0;
+  let seen = 0;
   for (const e of entries) {
+    // Regex trop coûteuse : on s'arrête plutôt que de figer la page
+    if (guard && (++seen & 2047) === 0 && performance.now() - t0 > REGEX_BUDGET_MS) { slow = true; break; }
     if (srcQ && (!e.source || e.source.toLowerCase().indexOf(srcQ) < 0)) continue;
     if (f.issue && !f.issue.has(e.id)) continue;
-    if (re && !re.test(e.raw) && !re.test(e.msg)) continue;
+    if (f.pins && !f.pins.has(e.id)) continue;
+    if (re && !re.test(e.raw) && !re.test(e.msg) && !(e.win && !e.full && re.test(displayMsg(e, f.lang)))) continue;
+    if (q && !matchQuery(q, e, f.lang)) continue;
     const inRange = !f.range || (e.time !== null && e.time >= f.range[0] && e.time < f.range[1]);
     if (inRange) counts[e.lv]++;
     if (!f.levels[e.lv]) continue;
@@ -95,5 +118,5 @@ export function computeView(entries: LogEntry[], tMin: number, tMax: number, f: 
     B.forEach((x) => { const tot = x.e + x.w + x.o; if (tot > max) max = tot; });
     hist = { B, w, max };
   }
-  return { re, err, counts, filtered, rows, groupInfo, hist };
+  return { re: re ?? q?.highlight ?? null, err, slow, counts, filtered, rows, groupInfo, hist };
 }

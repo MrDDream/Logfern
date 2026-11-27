@@ -22,6 +22,7 @@
   <a href="https://github.com/MrDDream/Logfern/actions/workflows/deploy.yml"><img alt="Build and deploy" src="https://github.com/MrDDream/Logfern/actions/workflows/deploy.yml/badge.svg"></a>
   <img alt="100% client-side" src="https://img.shields.io/badge/100%25-client--side-86D6A0">
   <img alt="English and French" src="https://img.shields.io/badge/i18n-EN%20%7C%20FR-5FAF7C">
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-5FAF7C"></a>
 </p>
 
 ---
@@ -31,28 +32,44 @@ draws a timeline you can select, and explains the errors it recognises with conc
 
 ## Highlights
 
-- **Automatic format detection** — plain text with levels, JSON lines, logfmt, syslog, web access logs, IIS and Windows event logs, even mixed in one file.
+- **Automatic format detection** — plain text with levels, JSON lines, logfmt, syslog, web access logs, container, database and Windows event logs, even mixed in one file.
 - **Windows event logs, natively** — open `.evtx` files directly (built-in binary decoder), or Event Viewer exports (CSV, TXT, XML) and PowerShell `Get-WinEvent | ConvertTo-Json`. Common events get readable, translated messages and a structured view (event ID, provider, log, computer, user, event data).
-- **Diagnosis** — 40+ built-in rules for Windows, Linux, web servers, applications and databases (crashing services, unexpected reboots, failed logons, OOM killer, full disks, SSH brute force, TLS certificates, 5xx errors, connection pools, deadlocks…). Each one explains what it means, lists what to check with ready-to-run commands, and offers search links. A **Diagnose** view summarises every issue found in the file and filters to its entries in one click.
-- **Filters in one gesture** — text or regex search with highlighting, level chips (click one to isolate it, click others to add them), source filter with suggestions, and a time range dragged on the histogram.
-- **See what matters** — group messages that only differ by numbers, IDs or hex values, with their count and time span.
-- **Follow the thread** — jump to the lines around an entry, filters ignored, non-matching lines dimmed.
-- **Comfortable to read** — dark and light themes, adjustable spacing, text size and log font, optional line numbers, resizable details panel, keyboard navigation.
-- **Several files at once** — open or drop multiple files; each one gets its own tab with its own filters and selection.
-- **Big files** — up to 250,000 entries, with a progress bar while reading and parsing.
-- **Private by design** — no server, no account, no tracking, fonts bundled locally. Search links open only when you click them, with personal data (IPs, e-mails, IDs, user paths) stripped from the query.
+- **Diagnosis** — nearly 60 built-in rules for Windows, Linux, containers and Kubernetes, web servers, applications and databases (crashing services, unexpected reboots, failed logons, OOM killer, full disks, SSH brute force, TLS certificates, 5xx errors, image pull failures, connection pools, deadlocks…). Each one explains what it means, lists what to check with ready-to-run commands, and offers search links. The **Diagnose** view summarises every issue found in the file, filters to its entries in one click and exports a Markdown report.
+- **Search that scales with you** — type words (all required), `"exact phrases"`, `-exclusions`, and field filters such as `level:>=warn`, `source:nginx` or `status:>=500`; or switch to a regular expression. Level chips, a source filter with suggestions and a time range dragged on the histogram complete it.
+- **Several files at once** — open or drop multiple files (or a `.zip`); each one gets its own tab with its own filters. **All files** merges them into a single timeline to correlate, say, an application error with the system log.
+- **Statistics** — most frequent sources, messages, IPs, paths, HTTP statuses or event IDs among the filtered entries; click a value to filter on it.
+- **See what matters** — group messages that only differ by numbers, IDs or hex values; pin entries; show the gap since the previous line; jump to a time; view the lines around an entry.
+- **Comfortable to read** — dark and light themes, adjustable spacing, text size and log font, local time or UTC, resizable details panel, keyboard navigation.
+- **Big files** — up to 250,000 entries. Parsing runs in a background worker and the list scrolls continuously, so the page stays responsive.
+- **Works offline** — installable; once loaded, it runs without a connection.
+- **Private by design** — no server, no account, no tracking, fonts bundled locally. A Content Security Policy (`connect-src 'none'`) makes the browser itself refuse any network request from the page. Search links open only when you click them, with personal data (IPs, e-mails, IDs, user paths) stripped from the query.
 
 ## Supported formats
 
 | Family | Details |
 | --- | --- |
 | Text | `date level [thread] logger - message`, with Java/Python stack traces attached to their entry |
-| JSON lines | pino / bunyan (numeric levels), Caddy access logs, Docker `json-file` wrapper |
+| JSON lines | pino / bunyan (numeric levels), Caddy and Traefik access logs, Docker `json-file`, `journalctl -o json`, AWS CloudTrail |
 | logfmt | `time=… level=… msg=…` |
-| Syslog | RFC 3164, RFC 5424, `journalctl -o short-iso` |
-| Web access | Nginx / Apache *combined*, IIS (W3C `#Fields:`) |
+| Syslog | RFC 3164, RFC 5424, `journalctl -o short-iso`, HAProxy |
+| Web | Nginx / Apache *combined* access logs, Apache error log, IIS (W3C `#Fields:`) |
+| Containers | Kubernetes CRI container logs, klog (kubelet, API server) |
+| Databases | PostgreSQL, MySQL / MariaDB error logs |
+| Mobile | Android logcat (`threadtime`, `brief`) |
 | Windows | native `.evtx`, Event Viewer CSV / TXT / XML exports, PowerShell JSON |
-| Compression | `.gz` (decompressed in the browser) |
+| Archives | `.gz` and `.zip` (decompressed in the browser) |
+
+## Search syntax
+
+| Example | Meaning |
+| --- | --- |
+| `error timeout` | entries containing both words |
+| `"connection refused"` | exact phrase |
+| `-healthcheck` | exclude a word |
+| `level:error` · `level:>=warn` | a level, or that level and above |
+| `source:nginx` · `-source:cron` | filter or exclude a source |
+| `status:>=500` · `method:POST` | any field of the file (`:` contains, `:=` equals, `>` `>=` `<` `<=` compare) |
+| `file:app.log` | one file, in the merged view |
 
 ## Keyboard shortcuts
 
@@ -61,19 +78,23 @@ draws a timeline you can select, and explains the errors it recognises with conc
 | `↑` `↓` or `j` `k` | Move between entries |
 | `/` | Focus the search |
 | `c` | Show the context of the selected entry |
+| `b` | Pin or unpin the selected entry |
 | `Esc` | Close the panel / clear the search |
+| `←` `→` on a tab | Switch file; `Delete` closes it |
 
 ## Run it locally
 
 ```bash
 npm install
 npm run dev        # development server
+npm run lint       # oxlint
 npm test           # unit and UI tests (Vitest + jsdom)
 npm run build      # type check + static build in dist/
+npm run e2e        # browser tests against the build (Playwright)
 ```
 
-The build is a static site: host `dist/` anywhere. Every push to `main` runs the tests and publishes
-to GitHub Pages (`.github/workflows/deploy.yml`).
+The build is a static site: host `dist/` anywhere. Every push to `main` runs lint, unit tests, the
+build and the browser tests, then publishes to GitHub Pages (`.github/workflows/deploy.yml`).
 
 ## Project structure
 
@@ -81,15 +102,23 @@ to GitHub Pages (`.github/workflows/deploy.yml`).
 src/
   lib/            pure logic, no UI
     parse.ts        text, JSON, logfmt, syslog, access and IIS parsers
+    formats.ts      Kubernetes, logcat, Apache error, PostgreSQL, MySQL, HAProxy, Traefik, CloudTrail
     windows.ts      .evtx (BinXML) decoder and Windows exports
     winEvents.ts    labels and message templates for common Windows events (EN/FR)
     diagnose.ts     diagnosis rules and search links
+    query.ts        search syntax
     view.ts         filters, grouping, histogram
+    stats.ts        most frequent values
+    merge.ts        merged view of several files
+    report.ts       Markdown diagnosis report
+    zip.ts          .zip reader
     load.ts         file / text → displayable data, with progress
+    loadWorker.ts   the same, in a Web Worker (driven by loadClient.ts)
     samples.ts      generated sample files
   i18n/           English and French dictionaries
-  components/     viewer, details and diagnosis panels, settings…
+  components/     viewer, details, diagnosis and statistics panels, tabs, settings…
   prefs.tsx       language, theme and display preferences
+e2e/              Playwright tests
 docs/logo/        logo and icon (SVG)
 ```
 
@@ -97,9 +126,14 @@ docs/logo/        logo and icon (SVG)
 
 Rules live in `src/lib/diagnose.ts`. A rule has an `id`, a `platform`, a `severity`, a `test`
 (a Windows provider + event IDs, or a regular expression on the message), a bilingual title,
-explanation and list of steps, and a `query` used for the search links. Add a test case in
-`src/lib/parse.test.ts`.
+explanation and list of steps, and a `query` used for the search links. Add a sample line to the table in
+`src/lib/diagnose.test.ts`: every rule must have one.
 
 ## Tech
 
-React 19, TypeScript, Vite, Vitest. No backend.
+React 19, TypeScript, Vite, Vitest, Playwright. No backend, no runtime dependency besides React and the bundled fonts.
+
+## License
+
+[MIT](LICENSE). The test fixture `src/lib/fixtures/security.evtx` comes from the
+[evtx](https://github.com/omerbenamram/evtx) project (Apache-2.0).

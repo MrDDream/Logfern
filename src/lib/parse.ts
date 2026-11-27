@@ -3,6 +3,7 @@
 
 import { MAX_LINES, type Fields, type Level, type LogEntry, type ParsedLine, type ParseResult } from './types';
 import { pad } from './format';
+import { cloudTrail, haproxy, parseApacheError, parseCri, parseKlog, parseLogcat, parseMysql, parsePostgres, traefik } from './formats';
 
 const MONTHS: Record<string, number> = {
   jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11,
@@ -162,6 +163,22 @@ export function parseJson(line: string): ParsedLine | null {
   const obj = o as Fields;
   const r: ParsedLine = { format: 'json', fields: obj, time: null, timeOnly: false, level: null, levelGuess: false, msg: '', source: null };
 
+  // journald (`journalctl -o json`) : champs en majuscules, heure en microsecondes
+  if (obj.MESSAGE !== undefined && (obj.__REALTIME_TIMESTAMP !== undefined || obj.PRIORITY !== undefined || obj._SYSTEMD_UNIT !== undefined)) {
+    const us = Number(obj.__REALTIME_TIMESTAMP);
+    const pri = obj.PRIORITY === undefined || obj.PRIORITY === '' ? NaN : Number(obj.PRIORITY);
+    const src = obj.SYSLOG_IDENTIFIER ?? obj._SYSTEMD_UNIT ?? obj._COMM;
+    // MESSAGE est un tableau d'octets quand il n'est pas en UTF-8 valide
+    const m = obj.MESSAGE;
+    r.format = 'syslog';
+    r.time = isNaN(us) ? null : Math.round(us / 1000);
+    r.msg = typeof m === 'string' ? m : Array.isArray(m) ? new TextDecoder().decode(new Uint8Array(m as number[])) : JSON.stringify(m);
+    r.source = src !== undefined && src !== null ? String(src) : null;
+    if (!isNaN(pri)) r.level = sevLevel(pri);
+    else { r.level = guessLevel(r.msg); r.levelGuess = true; }
+    return r;
+  }
+
   // Enveloppe Docker (json-file) : {"log": "...", "stream": "stdout", "time": "..."}
   if (typeof obj.log === 'string' && (obj.stream !== undefined || obj.time !== undefined) && Object.keys(obj).length <= 5) {
     const inner = parseLine(obj.log.replace(/\r?\n$/, ''));
@@ -183,6 +200,8 @@ export function parseJson(line: string): ParsedLine | null {
   r.msg = m ? (typeof m.v === 'string' ? m.v : JSON.stringify(m.v)) : '';
   const s = firstField(obj, ['logger', 'logger_name', 'name', 'service', 'service.name', 'component', 'module', 'app', 'container_name', 'source', 'tag', 'caller']);
   if (s && typeof s.v !== 'object') r.source = String(s.v);
+
+  if (traefik(obj, r) || cloudTrail(obj, r)) return r;
 
   // Journaux d'accès structurés (Caddy…) : méthode + URI + statut
   const req = obj.request as Fields | undefined;
@@ -230,7 +249,7 @@ export function parseSyslog(line: string): ParsedLine | null {
       format: 'syslog', time: parseDate(m[2]), level: sevLevel(+m[1]), levelGuess: false, source: m[4] !== '-' ? m[4] : null, msg: '',
       fields: { host: m[3], app: m[4], pid: m[5], msgid: m[6], priority: +m[1] },
     };
-    syslogMsg(r, m[8]);
+    if (!(r.source === 'haproxy' && haproxy(r, m[8]))) syslogMsg(r, m[8]);
     return r;
   }
   m = line.match(RE_3164);
@@ -240,14 +259,14 @@ export function parseSyslog(line: string): ParsedLine | null {
       fields: { host: m[3], app: m[4] },
     };
     if (m[5]) r.fields!.pid = m[5];
-    syslogMsg(r, m[6]);
+    if (!(r.source === 'haproxy' && haproxy(r, m[6]))) syslogMsg(r, m[6]);
     return r;
   }
   m = line.match(RE_JISO);
   if (m && !normLevel(m[2])) {
     r = { format: 'syslog', time: parseDate(m[1]), level: null, levelGuess: false, source: m[3], msg: '', fields: { host: m[2], app: m[3] } };
     if (m[4]) r.fields!.pid = m[4];
-    syslogMsg(r, m[5]);
+    if (!(r.source === 'haproxy' && haproxy(r, m[5]))) syslogMsg(r, m[5]);
     return r;
   }
   return null;
@@ -354,6 +373,18 @@ export function parseLine(line: string): ParsedLine {
     const j = parseJson(t);
     if (j) return j;
   }
+  // Formats précis d'abord (leur début ressemble à du syslog ou à du texte daté)
+  const first = line.charCodeAt(0);
+  if (first >= 48 && first <= 57) {
+    const k = parseCri(line, parseLine, parseDate) || parsePostgres(line) || parseMysql(line, parseDate) || parseLogcat(line);
+    if (k) return k;
+  } else if (first === 91) {
+    const ap = parseApacheError(line, normLevel);
+    if (ap) return ap;
+  } else if (/^[IWEFVDA][\d/]/.test(line)) {
+    const k = parseKlog(line) || parseLogcat(line);
+    if (k) return k;
+  }
   const s = parseSyslog(line);
   if (s) return s;
   const a = parseAccess(line);
@@ -426,6 +457,22 @@ export async function parseAllAsync(text: string, onProgress: (pct: number) => v
   }
   onProgress(1);
   return buildResult(acc.recs, truncated);
+}
+
+/** Fichier AWS CloudTrail (`{"Records":[…]}` sur une ou plusieurs lignes). Renvoie null sinon. */
+export function tryCloudTrail(text: string, max: number): { records: ParsedLine[]; truncated: boolean } | null {
+  if (!/^\s*\{\s*"Records"\s*:\s*\[/.test(text.slice(0, 200))) return null;
+  let doc: unknown;
+  try { doc = JSON.parse(text); } catch { return null; }
+  const recs = (doc as { Records?: unknown }).Records;
+  if (!Array.isArray(recs)) return null;
+  const out: ParsedLine[] = [];
+  for (let i = 0; i < recs.length && out.length < max; i++) {
+    const line = JSON.stringify(recs[i]);
+    const p = parseJson(line);
+    if (p) { p.raw = line; p.n = i + 1; out.push(p); }
+  }
+  return out.length ? { records: out, truncated: recs.length > max } : null;
 }
 
 /** Normalise une liste d'enregistrements et calcule les statistiques globales. */
