@@ -168,6 +168,9 @@ test('fichier récent : rouvert depuis l’accueil avec ses filtres', async ({ p
 });
 
 test('journal Windows : filtre par ID d’événement, par jour et par plage d’heures', async ({ page }) => {
+  // L'exemple remonte d'une quinzaine d'heures depuis « maintenant » : l'heure est figée à 10 h pour qu'il
+  // s'étende toujours sur deux jours (sinon le filtre par jour n'est pas proposé et le test dépend de l'heure)
+  await page.clock.setFixedTime(new Date(2026, 10, 27, 10, 0, 0));
   await page.getByRole('button', { name: /Windows log/ }).click();
   await expect(rows(page).first()).toBeVisible();
   // La barre d'outils tient sur une ligne : le bouton Réglages reste à la hauteur de la recherche
