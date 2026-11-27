@@ -91,7 +91,7 @@ test('gros fichier : analyse dans le worker, défilement continu et navigation c
 
   // Le diagnostic arrive du worker
   await page.getByTitle('Detected issues and suggested fixes').click();
-  await expect(page.getByRole('button', { name: /Database connection problems/ })).toBeVisible();
+  await expect(page.locator('.issue', { hasText: 'Database connection problems' })).toBeVisible();
 });
 
 test('plusieurs fichiers : onglets, vue fusionnée et état conservé', async ({ page }) => {

@@ -72,11 +72,12 @@ self.addEventListener('fetch', (e) => {
   };
   if (req.mode === 'navigate') {
     // Page : réseau d'abord pour obtenir la dernière version, cache si hors ligne
-    e.respondWith(fetch(req).then(store).catch(() => caches.match(req, { ignoreSearch: true }).then((hit) => hit || caches.match('./'))));
+    e.respondWith(fetch(req).then(store).catch(() => caches.match(req, { ignoreSearch: true, ignoreVary: true }).then((hit) => hit || caches.match('./', { ignoreVary: true }))));
     return;
   }
-  // Fichiers versionnés : cache d'abord
-  e.respondWith(caches.match(req).then((hit) => hit || fetch(req).then(store)));
+  // Fichiers versionnés : cache d'abord. ignoreVary : certains serveurs ajoutent « Vary: Origin », et les
+  // scripts chargés avec l'attribut crossorigin ne retrouveraient alors pas leur copie en cache.
+  e.respondWith(caches.match(req, { ignoreVary: true }).then((hit) => hit || fetch(req).then(store)));
 });
 `;
       this.emitFile({ type: 'asset', fileName: 'sw.js', source });
