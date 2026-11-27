@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { parseEvtx } from './windows';
 import { buildResult } from './parse';
 import { diagnose } from './diagnose';
-import { winMessage } from './winEvents';
+import { winMessage, winValueLabel } from './winEvents';
 
 describe('décodeur .evtx sur un vrai fichier', () => {
   const b = readFileSync(new URL('./fixtures/security.evtx', import.meta.url));
@@ -32,6 +32,23 @@ describe('décodeur .evtx sur un vrai fichier', () => {
     expect(e.win!.data.Status).toMatch(/^0x/i);
     expect(diagnose(e)[0].id).toBe('win-logon-failure');
     expect(winMessage(e.win!, 'fr')).toMatch(/Échec d’ouverture de session pour/);
+  });
+
+  it('traduit les valeurs codées et rend lisibles les événements du pare-feu', async () => {
+    const E = buildResult((await parseEvtx(buf, 1000)).records, false).entries;
+    const fw = E.find((x) => x.win!.id === '5152')!;
+    expect(fw.win!.data.Direction).toBe('%%14592');
+    expect(winValueLabel('Direction', '%%14592', 'fr')).toBe('Entrant');
+    expect(fw.msg).toMatch(/^Firewall blocked a packet \(Inbound, (TCP|UDP|ICMP)\) from [\d.]+:\d+ to /);
+    expect(winMessage(fw.win!, 'fr')).toMatch(/^Le pare-feu a bloqué un paquet \(Entrant, /);
+    const logon = E.find((x) => x.win!.id === '4625')!;
+    expect(winMessage(logon.win!, 'en')).toMatch(/logon type 10 \(Remote Desktop\), status 0xC000006D \(bad user name or password\)\.$/);
+    expect(winValueLabel('Status', '0xC000006A', 'en')).toBe('wrong password');
+    expect(winValueLabel('SubStatus', '0xc0000234', 'fr')).toBe('compte verrouillé');
+    expect(winValueLabel('LogonType', '10', 'fr')).toBe('Bureau à distance');
+    expect(winValueLabel('TargetUserName', 'alice', 'en')).toBe('');
+    // Plus aucun événement de ce fichier ne retombe sur le résumé générique
+    expect(E.filter((x) => /^Event \d+/.test(x.msg)).map((x) => x.win!.id)).toEqual([]);
   });
 
   it('s’arrête à la limite demandée', async () => {

@@ -7,17 +7,24 @@ import { LogoMark } from './Brand';
 import { TopControls } from './TopControls';
 import { IconClipboard, IconFile, IconGroup, IconLines, IconLock, IconSearch, IconStethoscope, IconUpload } from './Icons';
 import { SAMPLE_KINDS, type SampleKind } from '../lib/samples';
+import type { RecentFile } from '../lib/recent';
+import { fmtSize } from '../lib/format';
 
 interface Props {
   error: string | null;
   onFiles: (files: File[]) => void;
   onText: (text: string, name: string) => void;
   onSample: (kind: SampleKind) => void;
+  /** Ouvre le sélecteur de fichiers natif, quand le navigateur sait rouvrir un fichier plus tard. */
+  onPick?: () => void;
+  recent: RecentFile[];
+  onOpenRecent: (r: RecentFile) => void;
+  onClearRecent: () => void;
 }
 
 const FEATURE_ICONS = [IconSearch, IconGroup, IconLines, IconStethoscope];
 
-export function EmptyState({ error, onFiles, onText, onSample }: Props) {
+export function EmptyState({ error, onFiles, onText, onSample, onPick, recent, onOpenRecent, onClearRecent }: Props) {
   const { t } = usePrefs();
   const h = t.home;
   const [showPaste, setShowPaste] = useState(false);
@@ -64,7 +71,7 @@ export function EmptyState({ error, onFiles, onText, onSample }: Props) {
                 <label className="btn btn-primary">
                   <IconUpload width={2.2} />
                   {h.choose}
-                  <input className="sr" type="file" multiple onChange={pickFiles} />
+                  <input className="sr" type="file" multiple onChange={pickFiles} onClick={(e) => { if (onPick) { e.preventDefault(); onPick(); } }} />
                 </label>
                 <button className="btn toggle" type="button" aria-pressed={showPaste} onClick={() => setShowPaste(!showPaste)}>
                   <IconClipboard />
@@ -86,6 +93,24 @@ export function EmptyState({ error, onFiles, onText, onSample }: Props) {
             )}
           </div>
         </section>
+
+        {recent.length > 0 && (
+          <section className="band" aria-label={h.recent}>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
+              <span className="lbl">{h.recent}</span>
+              <span className="muted" style={{ fontSize: 12.5 }}>{h.recentHint}</span>
+              <button type="button" className="btn btn-ghost btn-sm" style={{ marginLeft: 'auto' }} onClick={onClearRecent}>{h.recentClear}</button>
+            </div>
+            <div className="samples">
+              {recent.map((r) => (
+                <button key={r.key} className="btn sample" type="button" onClick={() => onOpenRecent(r)}>
+                  <span className="t mono" style={{ fontSize: 13.5, wordBreak: 'break-all' }}>{r.name}</span>
+                  <span className="s">{fmtSize(r.size)}{r.state?.query ? ' · ' + r.state.query : ''}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
 
         <section className="band">
           <span className="lbl">{h.samplesTitle}</span>

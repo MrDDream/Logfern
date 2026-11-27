@@ -65,7 +65,7 @@ describe('statistiques et rapport', () => {
   it('produit un rapport Markdown des problèmes', () => {
     const res = parseAll(makeSample('syslog', 'en').text);
     const data = toLoadedData(res, 'sys.log', 1000, null, null);
-    const md = buildReport(data, diagnoseAll(res.entries), 'en', en);
+    const md = buildReport(data, diagnoseAll(res.entries), [], 'en', en);
     expect(md).toMatch(/^# logfern report — sys\.log/);
     expect(md).toMatch(/### 1\. /);
     expect(md).toContain('SSH login attempts failing');
@@ -78,7 +78,9 @@ describe('heures', () => {
     const ms = Date.UTC(2026, 10, 27, 10, 12, 3, 45);
     setFormatTz('utc');
     expect(fmtClock(ms)).toBe('10:12:03.045');
-    expect(toTimeInput(ms, true)).toBe('2026-11-27T10:12:03');
+    expect(toTimeInput(ms, true)).toBe('2026-11-27 10:12:03');
+    expect(parseTimeInput('2026-11-28 0:00:05', ms)).toBe(Date.UTC(2026, 10, 28, 0, 0, 5));
+    expect(parseTimeInput('10h', ms)).toBeNull();
     expect(parseTimeInput('10:13', ms)).toBe(Date.UTC(2026, 10, 27, 10, 13, 0));
     expect(parseTimeInput('2026-11-28T00:00:05', ms)).toBe(Date.UTC(2026, 10, 28, 0, 0, 5));
     setFormatTz('local');

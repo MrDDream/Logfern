@@ -37,6 +37,7 @@ export function DisplaySettings() {
           {group<TextSize>(s.textSize, s.sizes, prefs.textSize, (v) => set({ textSize: v }))}
           {group<LogFont>(s.font, s.fonts, prefs.font, (v) => set({ font: v }))}
           {group<UiPrefs['tz']>(s.timeZone, s.zones, prefs.tz, (v) => set({ tz: v }))}
+          {group<UiPrefs['detailPos']>(s.detailPos, s.positions, prefs.detailPos, (v) => set({ detailPos: v }))}
           {check(s.lineNumbers, 'lineNumbers')}
           {check(s.delta, 'delta')}
           <button type="button" className="btn btn-ghost btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => set(DEFAULT_DISPLAY)}>{s.reset}</button>

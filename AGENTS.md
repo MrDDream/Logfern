@@ -15,7 +15,10 @@ Publié sur GitHub Pages à chaque push sur `main` : https://mrddream.github.io/
   aucun script ou style externe dans le code de l'application
 - Vérifications : `npm run lint` (oxlint — ESLint ne gère pas encore TypeScript 7), `npm test` (Vitest,
   parcours d'interface sous jsdom), `npm run build` (inclut `tsc --noEmit`), `npm run e2e` (Playwright sur le
-  build ; ne démarre pas sur ce poste faute de bibliothèques système, tourne dans la CI)
+  build : fonctions, accessibilité axe, mobile ; tourne dans la CI et bloque le déploiement en cas d'échec)
+- L'en-tête (logo, onglets, langue, thème) est rendu une seule fois par `App` ; chaque `Viewer` y place ses boutons par un portail
+- `src/saved.ts` (filtres enregistrés, surlignages, historique) et `src/lib/recent.ts` (fichiers récents, IndexedDB) ne stockent
+  rien hors de l'appareil
 - Toute règle de diagnostic a un exemple dans `src/lib/diagnose.test.ts`
 - README en anglais (`README.md`) et en français (`README.fr.md`) : les tenir à jour ensemble
 

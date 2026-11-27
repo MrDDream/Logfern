@@ -112,7 +112,7 @@ test('plusieurs fichiers : onglets, vue fusionnée et état conservé', async ({
 
   await page.getByRole('tab', { name: /b\.log/ }).click();
   await expect(rows(page)).toHaveCount(1);
-  await page.getByRole('button', { name: 'Close b.log' }).click();
+  await page.getByTitle('Close b.log').click();
   await expect(page.getByRole('tab')).toHaveCount(1);
 });
 

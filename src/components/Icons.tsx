@@ -46,3 +46,6 @@ export const IconPin = icon(<path d="M12 17v5M8 3h8l-1 6 3 4H6l3-4z" />);
 export const IconMinus = icon(<><circle cx="12" cy="12" r="9" /><path d="M8 12h8" /></>);
 export const IconHelp = icon(<><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.5 2.5 0 1 1 3.6 2.2c-.7.4-1.1 1-1.1 1.8M12 17h0" /></>);
 export const IconChart = icon(<path d="M4 20V10M10 20V4M16 20v-7M21 20H3" />);
+export const IconBookmark = icon(<path d="M6 4h12v17l-6-4-6 4z" />);
+export const IconHistory = icon(<><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 4v4h4M12 8v4l3 2" /></>);
+export const IconRoute = icon(<><circle cx="6" cy="18" r="2.5" /><circle cx="18" cy="6" r="2.5" /><path d="M8.5 18H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h6.5" /></>);

@@ -44,8 +44,9 @@ export function TopControls() {
     <>
       <div className="langs" role="group" aria-label={t.language}>
         {LANGS.map(({ code, label, name, Flag }) => (
-          <button key={code} type="button" className="lang" lang={code} aria-pressed={prefs.lang === code} title={name} aria-label={name} onClick={() => set({ lang: code })}>
-            <Flag /><span>{label}</span>
+          <button key={code} type="button" className="lang" lang={code} aria-pressed={prefs.lang === code} title={name} onClick={() => set({ lang: code })}>
+            {/* Le nom lu commence par le texte visible (« EN »), suivi du nom complet de la langue */}
+            <Flag /><span>{label}</span><span className="sr"> – {name}</span>
           </button>
         ))}
       </div>

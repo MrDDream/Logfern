@@ -8,6 +8,24 @@
   "background_color": "#0D1012",
   "theme_color": "#0D1012",
   "icons": [
+    { "src": "icon-192.png", "type": "image/png", "sizes": "192x192", "purpose": "any" },
+    { "src": "icon-512.png", "type": "image/png", "sizes": "512x512", "purpose": "any" },
+    { "src": "icon-maskable-512.png", "type": "image/png", "sizes": "512x512", "purpose": "maskable" },
     { "src": "favicon.svg", "type": "image/svg+xml", "sizes": "any", "purpose": "any" }
-  ]
+  ],
+  "file_handlers": [
+    {
+      "action": ".",
+      "accept": {
+        "text/plain": [".log", ".txt", ".out", ".err"],
+        "application/json": [".json", ".jsonl", ".ndjson"],
+        "text/csv": [".csv"],
+        "application/xml": [".xml"],
+        "application/gzip": [".gz"],
+        "application/zip": [".zip"],
+        "application/octet-stream": [".evtx"]
+      }
+    }
+  ],
+  "launch_handler": { "client_mode": "focus-existing" }
 }

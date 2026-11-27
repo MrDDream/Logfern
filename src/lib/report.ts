@@ -2,11 +2,12 @@
 
 import { fmtDuration, fmtFull, fmtNum, fmtSize, type Lang } from './format';
 import type { Issue } from './diagnose';
+import type { Incident } from './incidents';
 import type { LoadedData } from './load';
 import { LEVELS } from './types';
 import type { Dict } from '../i18n/en';
 
-export function buildReport(data: LoadedData, issues: Issue[], lang: Lang, t: Dict): string {
+export function buildReport(data: LoadedData, issues: Issue[], incidents: Incident[], lang: Lang, t: Dict): string {
   const R = t.report;
   const total = data.entries.length;
   const out: string[] = ['# ' + R.title(data.fileName), ''];
@@ -14,6 +15,15 @@ export function buildReport(data: LoadedData, issues: Issue[], lang: Lang, t: Di
   if (data.tMax > data.tMin) out.push('- ' + R.period + ' : ' + fmtFull(data.tMin) + ' → ' + fmtFull(data.tMax) + ' (' + fmtDuration(data.tMax - data.tMin) + ')');
   const lv = LEVELS.filter((l) => (data.lvTotals[l] || 0) > 0).map((l) => t.levels[l] + ' ' + fmtNum(data.lvTotals[l] || 0));
   out.push('- ' + R.levels + ' : ' + lv.join(' · '), '');
+
+  if (incidents.length) {
+    out.push('## ' + R.incidents + ' (' + incidents.length + ')', '');
+    for (const inc of incidents) {
+      out.push('- **' + fmtFull(inc.start) + ' → ' + fmtFull(inc.end) + '** — ' + t.diag.incident(fmtNum(inc.count), fmtDuration(Math.max(1000, inc.end - inc.start))));
+      for (const m of inc.messages) out.push('  - ' + fmtNum(m.count) + ' × `' + m.text.replace(/\s+/g, ' ').replace(/`/g, "'") + '`');
+    }
+    out.push('');
+  }
 
   out.push('## ' + t.diag.overviewTitle + ' (' + issues.length + ')', '');
   if (!issues.length) out.push(t.diag.none, '');

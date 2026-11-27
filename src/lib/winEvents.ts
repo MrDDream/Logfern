@@ -44,9 +44,9 @@ const DEFS: Def[] = [
 
   // Audit de sécurité
   { p: SEC, ids: ['4624'], label: { en: 'Successful logon', fr: 'Ouverture de session réussie' },
-    tpl: { en: 'Successful logon of {TargetDomainName}\\{TargetUserName} (logon type {LogonType}) from {IpAddress}.', fr: 'Ouverture de session réussie pour {TargetDomainName}\\{TargetUserName} (type {LogonType}) depuis {IpAddress}.' } },
+    tpl: { en: 'Successful logon of {TargetDomainName}\\{TargetUserName} from {IpAddress} — logon type {LogonType}.', fr: 'Ouverture de session réussie pour {TargetDomainName}\\{TargetUserName} depuis {IpAddress} — type {LogonType}.' } },
   { p: SEC, ids: ['4625'], label: { en: 'Failed logon', fr: 'Échec d’ouverture de session' },
-    tpl: { en: 'Failed logon for {TargetUserName} from {IpAddress} (logon type {LogonType}, status {Status}).', fr: 'Échec d’ouverture de session pour {TargetUserName} depuis {IpAddress} (type {LogonType}, statut {Status}).' } },
+    tpl: { en: 'Failed logon for {TargetUserName} from {IpAddress} — logon type {LogonType}, status {Status}.', fr: 'Échec d’ouverture de session pour {TargetUserName} depuis {IpAddress} — type {LogonType}, statut {Status}.' } },
   { p: SEC, ids: ['4634'], label: { en: 'Logoff', fr: 'Fermeture de session' },
     tpl: { en: '{TargetDomainName}\\{TargetUserName} logged off.', fr: 'Fermeture de session de {TargetDomainName}\\{TargetUserName}.' } },
   { p: SEC, ids: ['4647'], label: { en: 'User-initiated logoff', fr: 'Déconnexion demandée par l’utilisateur' } },
@@ -71,7 +71,38 @@ const DEFS: Def[] = [
   { p: SEC, ids: ['4768'], label: { en: 'Kerberos TGT requested', fr: 'Ticket Kerberos (TGT) demandé' } },
   { p: SEC, ids: ['4769'], label: { en: 'Kerberos service ticket requested', fr: 'Ticket de service Kerberos demandé' } },
   { p: SEC, ids: ['4771'], label: { en: 'Kerberos pre-authentication failed', fr: 'Échec de pré-authentification Kerberos' } },
-  { p: SEC, ids: ['4776'], label: { en: 'NTLM credential validation', fr: 'Validation d’identifiants (NTLM)' } },
+  { p: SEC, ids: ['4776'], label: { en: 'NTLM credential validation', fr: 'Validation d’identifiants (NTLM)' },
+    tpl: { en: 'NTLM credential validation for {TargetUserName} from {Workstation}: {Status}.', fr: 'Validation d’identifiants NTLM pour {TargetUserName} depuis {Workstation} : {Status}.' } },
+  { p: SEC, ids: ['4611'], label: { en: 'Trusted logon process registered', fr: 'Processus d’ouverture de session approuvé enregistré' },
+    tpl: { en: 'Logon process {LogonProcessName} registered with the Local Security Authority.', fr: 'Le processus d’ouverture de session {LogonProcessName} s’est enregistré auprès de l’autorité de sécurité locale.' } },
+  { p: SEC, ids: ['4616'], label: { en: 'System time changed', fr: 'Heure système modifiée' },
+    tpl: { en: 'System time changed by {SubjectUserName} (process {ProcessName}).', fr: 'Heure système modifiée par {SubjectUserName} (processus {ProcessName}).' } },
+  { p: SEC, ids: ['4673'], label: { en: 'Privileged service called', fr: 'Service privilégié appelé' },
+    tpl: { en: '{SubjectUserName} called a privileged service ({PrivilegeList}) from {ProcessName}.', fr: '{SubjectUserName} a appelé un service privilégié ({PrivilegeList}) depuis {ProcessName}.' } },
+  { p: SEC, ids: ['4674'], label: { en: 'Operation attempted on a privileged object', fr: 'Opération tentée sur un objet privilégié' },
+    tpl: { en: '{SubjectUserName} attempted an operation on a privileged object ({PrivilegeList}) from {ProcessName}.', fr: '{SubjectUserName} a tenté une opération sur un objet privilégié ({PrivilegeList}) depuis {ProcessName}.' } },
+  { p: SEC, ids: ['4689'], label: { en: 'Process exited', fr: 'Processus terminé' },
+    tpl: { en: 'Process {ProcessName} exited (run by {SubjectUserName}).', fr: 'Le processus {ProcessName} s’est terminé (lancé par {SubjectUserName}).' } },
+  { p: SEC, ids: ['4698'], label: { en: 'Scheduled task created', fr: 'Tâche planifiée créée' },
+    tpl: { en: 'Scheduled task {TaskName} created by {SubjectUserName}.', fr: 'Tâche planifiée {TaskName} créée par {SubjectUserName}.' } },
+  { p: SEC, ids: ['4699'], label: { en: 'Scheduled task deleted', fr: 'Tâche planifiée supprimée' },
+    tpl: { en: 'Scheduled task {TaskName} deleted by {SubjectUserName}.', fr: 'Tâche planifiée {TaskName} supprimée par {SubjectUserName}.' } },
+  { p: SEC, ids: ['4700', '4701', '4702'], label: { en: 'Scheduled task enabled, disabled or updated', fr: 'Tâche planifiée activée, désactivée ou modifiée' },
+    tpl: { en: 'Scheduled task {TaskName} changed by {SubjectUserName}.', fr: 'Tâche planifiée {TaskName} modifiée par {SubjectUserName}.' } },
+  { p: SEC, ids: ['4767'], label: { en: 'User account unlocked', fr: 'Compte utilisateur déverrouillé' },
+    tpl: { en: 'Account {TargetUserName} unlocked by {SubjectUserName}.', fr: 'Compte {TargetUserName} déverrouillé par {SubjectUserName}.' } },
+  { p: SEC, ids: ['4799'], label: { en: 'Group membership enumerated', fr: 'Membres d’un groupe énumérés' },
+    tpl: { en: 'Members of the group {TargetUserName} enumerated by {SubjectUserName} ({CallerProcessName}).', fr: 'Membres du groupe {TargetUserName} énumérés par {SubjectUserName} ({CallerProcessName}).' } },
+  { p: SEC, ids: ['5152'], label: { en: 'Packet blocked by the firewall', fr: 'Paquet bloqué par le pare-feu' },
+    tpl: { en: 'Firewall blocked a packet ({Direction}, {Protocol}) from {SourceAddress}:{SourcePort} to {DestAddress}:{DestPort}.', fr: 'Le pare-feu a bloqué un paquet ({Direction}, {Protocol}) de {SourceAddress}:{SourcePort} vers {DestAddress}:{DestPort}.' } },
+  { p: SEC, ids: ['5156'], label: { en: 'Connection allowed by the firewall', fr: 'Connexion autorisée par le pare-feu' },
+    tpl: { en: 'Firewall allowed a connection ({Direction}, {Protocol}) from {SourceAddress}:{SourcePort} to {DestAddress}:{DestPort} for {Application}.', fr: 'Le pare-feu a autorisé une connexion ({Direction}, {Protocol}) de {SourceAddress}:{SourcePort} vers {DestAddress}:{DestPort} pour {Application}.' } },
+  { p: SEC, ids: ['5157'], label: { en: 'Connection blocked by the firewall', fr: 'Connexion bloquée par le pare-feu' },
+    tpl: { en: 'Firewall blocked a connection ({Direction}, {Protocol}) from {SourceAddress}:{SourcePort} to {DestAddress}:{DestPort} for {Application}.', fr: 'Le pare-feu a bloqué une connexion ({Direction}, {Protocol}) de {SourceAddress}:{SourcePort} vers {DestAddress}:{DestPort} pour {Application}.' } },
+  { p: SEC, ids: ['5158'], label: { en: 'Bind to a local port permitted', fr: 'Liaison à un port local autorisée' },
+    tpl: { en: 'Firewall permitted {Application} to bind to local port {SourcePort} ({Protocol}).', fr: 'Le pare-feu a autorisé {Application} à se lier au port local {SourcePort} ({Protocol}).' } },
+  { p: SEC, ids: ['5379'], label: { en: 'Credential Manager credentials read', fr: 'Identifiants du Gestionnaire d’identification lus' },
+    tpl: { en: 'Credential Manager credentials read by {SubjectUserName} (target {TargetName}).', fr: 'Identifiants du Gestionnaire d’identification lus par {SubjectUserName} (cible {TargetName}).' } },
   { p: SEC, ids: ['4798'], label: { en: 'User’s local groups enumerated', fr: 'Groupes locaux d’un utilisateur énumérés' } },
   { p: SEC, ids: ['5140'], label: { en: 'Network share accessed', fr: 'Partage réseau consulté' } },
 
@@ -118,6 +149,65 @@ const DEFS: Def[] = [
   { p: /windows defender/i, ids: ['1116', '1117'], label: { en: 'Malware detected / action taken', fr: 'Logiciel malveillant détecté / action effectuée' } },
 ];
 
+// ---------- Valeurs codées : %%NNNN, types d'ouverture de session, codes NTSTATUS ----------
+
+/** Paramètres de message (`%%NNNN`) que Windows remplace à l'affichage. */
+const PARAMS: Record<string, Txt> = {
+  '1832': { en: 'Identification', fr: 'Identification' }, '1833': { en: 'Impersonation', fr: 'Emprunt d’identité' }, '1840': { en: 'Delegation', fr: 'Délégation' },
+  '1842': { en: 'Yes', fr: 'Oui' }, '1843': { en: 'No', fr: 'Non' },
+  '1936': { en: 'Default token (no elevation)', fr: 'Jeton par défaut (sans élévation)' }, '1937': { en: 'Full token (elevated)', fr: 'Jeton complet (élevé)' }, '1938': { en: 'Limited token', fr: 'Jeton limité' },
+  '2310': { en: 'Account currently disabled', fr: 'Compte actuellement désactivé' }, '2313': { en: 'Unknown user name or bad password', fr: 'Nom d’utilisateur inconnu ou mot de passe incorrect' },
+  '14592': { en: 'Inbound', fr: 'Entrant' }, '14593': { en: 'Outbound', fr: 'Sortant' }, '14594': { en: 'Forward', fr: 'Transfert' }, '14595': { en: 'Bidirectional', fr: 'Bidirectionnel' },
+  '14608': { en: 'Resource Assignment', fr: 'Attribution de ressources' }, '14609': { en: 'Listen', fr: 'Écoute' }, '14610': { en: 'Receive/Accept', fr: 'Réception/Acceptation' }, '14611': { en: 'Connect', fr: 'Connexion' },
+};
+
+const LOGON_TYPES: Record<string, Txt> = {
+  '2': { en: 'Interactive', fr: 'Interactive' }, '3': { en: 'Network', fr: 'Réseau' }, '4': { en: 'Batch', fr: 'Tâche planifiée' }, '5': { en: 'Service', fr: 'Service' },
+  '7': { en: 'Unlock', fr: 'Déverrouillage' }, '8': { en: 'Network (cleartext)', fr: 'Réseau (texte clair)' }, '9': { en: 'New credentials', fr: 'Nouveaux identifiants' },
+  '10': { en: 'Remote Desktop', fr: 'Bureau à distance' }, '11': { en: 'Cached credentials', fr: 'Identifiants en cache' },
+};
+
+const NTSTATUS: Record<string, Txt> = {
+  '0x0': { en: 'success', fr: 'succès' },
+  '0xc000005e': { en: 'no logon server available', fr: 'aucun serveur d’ouverture de session disponible' },
+  '0xc0000064': { en: 'user name does not exist', fr: 'nom d’utilisateur inexistant' },
+  '0xc000006a': { en: 'wrong password', fr: 'mot de passe incorrect' },
+  '0xc000006d': { en: 'bad user name or password', fr: 'nom d’utilisateur ou mot de passe incorrect' },
+  '0xc000006e': { en: 'account restriction', fr: 'restriction de compte' },
+  '0xc000006f': { en: 'outside authorised hours', fr: 'hors des heures autorisées' },
+  '0xc0000070': { en: 'workstation not allowed', fr: 'poste de travail non autorisé' },
+  '0xc0000071': { en: 'password expired', fr: 'mot de passe expiré' },
+  '0xc0000072': { en: 'account disabled', fr: 'compte désactivé' },
+  '0xc0000133': { en: 'clocks out of sync', fr: 'horloges désynchronisées' },
+  '0xc000015b': { en: 'logon type not granted', fr: 'type d’ouverture de session non accordé' },
+  '0xc0000193': { en: 'account expired', fr: 'compte expiré' },
+  '0xc0000224': { en: 'password must be changed', fr: 'le mot de passe doit être changé' },
+  '0xc0000234': { en: 'account locked out', fr: 'compte verrouillé' },
+};
+
+const PROTOCOLS: Record<string, string> = { '1': 'ICMP', '6': 'TCP', '17': 'UDP', '47': 'GRE', '58': 'ICMPv6' };
+
+/**
+ * Signification d'une valeur codée d'un événement Windows, ou chaîne vide si elle n'est pas connue.
+ * Exemples : Direction=%%14592 → « Entrant », LogonType=3 → « Réseau », Status=0xC000006A → « mot de passe incorrect ».
+ */
+export function winValueLabel(key: string, value: string, lang: Lang): string {
+  const v = value.trim();
+  const params = v.match(/^%%(\d+)$/);
+  if (params) return PARAMS[params[1]]?.[lang] ?? '';
+  if (key === 'LogonType') return LOGON_TYPES[v]?.[lang] ?? '';
+  if (key === 'Status' || key === 'SubStatus' || key === 'FailureReason') return NTSTATUS[v.toLowerCase().replace(/^0x0+(?=.)/, '0x')]?.[lang] ?? '';
+  if (key === 'Protocol') return PROTOCOLS[v] ?? '';
+  return '';
+}
+
+/** Valeur prête à insérer dans un message : libellé seul pour %%NNNN, « valeur (libellé) » sinon. */
+function shown(key: string, value: string, lang: Lang): string {
+  const label = winValueLabel(key, value, lang);
+  if (!label) return value;
+  return /^%%\d+$/.test(value.trim()) || key === 'Protocol' ? label : value + ' (' + label + ')';
+}
+
 function find(id: string, provider: string): Def | undefined {
   return DEFS.find((d) => d.ids.includes(id) && d.p.test(provider));
 }
@@ -136,27 +226,27 @@ export function winMessage(win: WinInfo, lang: Lang): string {
     const out = d.tpl[lang].replace(/\{(\w+)\}/g, (_, k: string) => {
       const v = win.data[k];
       if (v === undefined || v === '') { ok = false; return ''; }
-      return v;
+      return shown(k, v, lang);
     });
     if (ok) return out;
   }
-  const parts = summaryFields(win.data);
+  const parts = summaryFields(win.data, lang);
   const head = (lang === 'fr' ? 'Événement ' : 'Event ') + win.id + (d ? ' · ' + d.label[lang] : '');
   return head + (parts.length ? ' — ' + parts.join(' · ') : '');
 }
 
 const HINTS = ['TargetUserName', 'SubjectUserName', 'IpAddress', 'WorkstationName', 'LogonType', 'Status', 'FailureReason', 'NewProcessName', 'CommandLine', 'ServiceName', 'ImagePath', 'param1', 'param2', 'AppName', 'Application', 'ProcessName', 'TargetDomainName'];
 
-function summaryFields(data: Record<string, string>): string[] {
+function summaryFields(data: Record<string, string>, lang: Lang): string[] {
   const parts: string[] = [];
   for (const k of HINTS) {
     const v = data[k];
-    if (v !== undefined && v !== '' && v !== '-' && parts.length < 4) parts.push(k + '=' + v);
+    if (v !== undefined && v !== '' && v !== '-' && parts.length < 4) parts.push(k + '=' + shown(k, v, lang));
   }
   for (const k of Object.keys(data)) {
     if (parts.length >= 3) break;
     const v = data[k];
-    if (!HINTS.includes(k) && v !== '' && String(v).length < 120) parts.push(k + '=' + v);
+    if (!HINTS.includes(k) && v !== '' && String(v).length < 120) parts.push(k + '=' + shown(k, v, lang));
   }
   return parts;
 }

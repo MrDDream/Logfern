@@ -5,10 +5,19 @@ import { usePrefs } from '../prefs';
 import { fmtNum, fmtSize } from '../lib/format';
 import type { LoadedData } from '../lib/load';
 import type { Issue } from '../lib/diagnose';
+import type { ViewerState } from '../lib/recent';
 import type { Format } from '../lib/types';
 import { IconClose } from './Icons';
 
-export interface Tab { id: number; data: LoadedData; issues: Promise<Issue[]> }
+export interface Tab {
+  id: number;
+  data: LoadedData;
+  issues: Promise<Issue[]>;
+  /** Filtres à rétablir à l'ouverture (fichier récent). */
+  initial?: ViewerState;
+  /** Vrai si le fichier figure dans les fichiers récents : ses filtres sont alors mémorisés. */
+  persist?: boolean;
+}
 
 /** Identifiant de l'onglet « Tous les fichiers » (vue fusionnée). */
 export const MERGED_TAB = -1;
@@ -19,9 +28,11 @@ interface Props {
   onSelect: (id: number) => void;
   onClose: (id: number) => void;
   onOpen: (files: File[]) => void;
+  /** Ouvre le sélecteur de fichiers natif (navigateurs qui savent rouvrir un fichier plus tard). */
+  onPick?: () => void;
 }
 
-export function Tabs({ tabs, activeId, onSelect, onClose, onOpen }: Props) {
+export function Tabs({ tabs, activeId, onSelect, onClose, onOpen, onPick }: Props) {
   const { t } = usePrefs();
   const strip = useRef<HTMLDivElement>(null);
 
@@ -55,7 +66,7 @@ export function Tabs({ tabs, activeId, onSelect, onClose, onOpen }: Props) {
     <div className="tabs-wrap">
       <div className="tabs" role="tablist" aria-label={t.tabs.aria} ref={strip}>
         {tabs.length > 1 && (
-          <div className={'tab tab-all' + (activeId === MERGED_TAB ? ' active' : '')}>
+          <div role="presentation" className={'tab tab-all' + (activeId === MERGED_TAB ? ' active' : '')}>
             <button type="button" role="tab" aria-selected={activeId === MERGED_TAB} tabIndex={activeId === MERGED_TAB ? 0 : -1} className="tab-main" onClick={() => onSelect(MERGED_TAB)}>
               <span className="tab-name">{t.tabs.all}</span>
               <span className="tab-meta">{t.tabs.allMeta(tabs.length)}</span>
@@ -69,9 +80,9 @@ export function Tabs({ tabs, activeId, onSelect, onClose, onOpen }: Props) {
           const nErr = (d.lvTotals.error || 0) + (d.lvTotals.fatal || 0);
           const fmt = d.kind ? t.kinds[d.kind] : t.formats[(Object.keys(d.fmt) as Format[]).sort((a, b) => (d.fmt[b] || 0) - (d.fmt[a] || 0))[0]];
           return (
-            <div key={tab.id} className={'tab' + (active ? ' active' : '')}>
-              <button type="button" role="tab" aria-selected={active} tabIndex={active ? 0 : -1} className="tab-main"
-                title={d.fileName + ' · ' + fmtSize(d.fileSize) + ' · ' + fmt}
+            <div key={tab.id} role="presentation" className={'tab' + (active ? ' active' : '')}>
+              <button type="button" role="tab" aria-selected={active} aria-keyshortcuts="Delete" tabIndex={active ? 0 : -1} className="tab-main"
+                title={d.fileName + ' · ' + fmtSize(d.fileSize) + ' · ' + fmt + ' — ' + t.tabs.closeKey}
                 onClick={() => onSelect(tab.id)} onKeyDown={(e) => onKey(e, i)}>
                 <span className="tab-name mono">{d.fileName}</span>
                 <span className="tab-meta">
@@ -79,7 +90,9 @@ export function Tabs({ tabs, activeId, onSelect, onClose, onOpen }: Props) {
                   {t.viewer.entries(fmtNum(total), total)} · {fmtSize(d.fileSize)}{active ? ' · ' + fmt : ''}
                 </span>
               </button>
-              <button type="button" className="tab-close" aria-label={t.tabs.close(d.fileName)} title={t.tabs.close(d.fileName)} onClick={() => onClose(tab.id)}>
+              {/* Une liste d'onglets ne peut contenir que des onglets : ce bouton est réservé à la souris et au
+                  tactile ; au clavier et au lecteur d'écran, l'onglet se ferme avec Suppr (aria-keyshortcuts). */}
+              <button type="button" className="tab-close" aria-hidden="true" tabIndex={-1} title={t.tabs.close(d.fileName)} onClick={() => onClose(tab.id)}>
                 <IconClose size={14} width={2.2} />
               </button>
             </div>
@@ -89,7 +102,7 @@ export function Tabs({ tabs, activeId, onSelect, onClose, onOpen }: Props) {
       <label className="tab-add" title={t.tabs.open}>
         <span aria-hidden="true">+</span>
         <span className="sr">{t.tabs.open}</span>
-        <input className="sr" type="file" multiple onChange={pick} />
+        <input className="sr" type="file" multiple onChange={pick} onClick={(e) => { if (onPick) { e.preventDefault(); onPick(); } }} />
       </label>
     </div>
   );

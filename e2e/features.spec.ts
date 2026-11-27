@@ -1,0 +1,167 @@
+import { readFileSync } from 'node:fs';
+import { expect, test, type Page } from '@playwright/test';
+
+const rows = (page: Page) => page.locator('.tabpane:not([hidden]) .row:not(.head)');
+const upload = (page: Page, name: string, text: string) =>
+  page.locator('input[type=file]').first().setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from(text) });
+
+/** Une heure de journal JSON avec une rafale d'erreurs à 10:30 portant le même identifiant de requête. */
+function burstLog(): string {
+  const t0 = Date.UTC(2026, 10, 27, 10, 0, 0);
+  const ts = (ms: number) => new Date(ms).toISOString();
+  const lines: string[] = [];
+  for (let i = 0; i < 120; i++) lines.push(JSON.stringify({ time: ts(t0 + i * 30000), level: 'info', msg: 'request handled', request_id: 'req-' + (1000 + i), name: 'api', status: 200 }));
+  for (let i = 0; i < 30; i++) lines.push(JSON.stringify({ time: ts(t0 + 30 * 60000 + i * 2000), level: 'error', msg: 'connection refused to postgres (attempt ' + i + ')', request_id: 'req-9001', name: 'db', status: 500 }));
+  return lines.sort().join('\n');
+}
+
+test.beforeEach(async ({ page }) => {
+  const problems: string[] = [];
+  page.on('pageerror', (e) => problems.push('pageerror: ' + e.message));
+  page.on('console', (m) => { if (m.type() === 'error') problems.push('console: ' + m.text()); });
+  (page as Page & { problems: string[] }).problems = problems;
+  await page.goto('./');
+});
+test.afterEach(async ({ page }) => {
+  expect((page as Page & { problems: string[] }).problems).toEqual([]);
+});
+
+test('recherche assistée au clavier, puis export CSV', async ({ page }) => {
+  await upload(page, 'burst.log', burstLog());
+  await expect(rows(page).first()).toBeVisible();
+  const search = page.getByRole('combobox', { name: 'Search the logs' });
+  await search.click();
+  await search.pressSequentially('sta');
+  await expect(page.getByRole('option')).toHaveText(['status:']);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('option')).toHaveText([/status:200/, /status:500/]);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(search).toHaveValue('status:500 ');
+  await expect(page.getByRole('tab', { selected: true })).toBeVisible();
+  await expect(page.locator('.filters')).toContainText('30 / 150 entries');
+  // Échap ferme d'abord la liste de suggestions, sans effacer la recherche
+  await search.pressSequentially('re');
+  await page.keyboard.press('Escape');
+  await expect(search).toHaveValue('status:500 re');
+  await search.fill('status:500');
+
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export' }).click();
+  await page.getByRole('menuitem', { name: 'CSV (spreadsheet)' }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe('burst-filtered.csv');
+  const csv = readFileSync(await file.path(), 'utf8');
+  expect(csv.split('\r\n')[0].replace(/^﻿/, '')).toBe('line,time,level,source,message');
+  expect(csv.trim().split('\r\n')).toHaveLength(31);
+});
+
+test('rafale d’erreurs, zoom sur la frise, nouveautés et suivi d’un identifiant', async ({ page }) => {
+  await upload(page, 'burst.log', burstLog());
+  await expect(rows(page).first()).toBeVisible();
+
+  await page.getByTitle('Detected issues and suggested fixes').click();
+  const burst = page.getByRole('region', { name: 'Error bursts' });
+  await expect(burst).toContainText('30 errors in');
+  await burst.getByRole('button', { name: 'Show this period' }).click();
+  await expect(page.getByRole('button', { name: 'Reset zoom' })).toBeVisible();
+  await expect(page.locator('.filters')).toContainText('/ 150 entries');
+
+  await page.getByRole('button', { name: 'Statistics' }).click();
+  await expect(page.getByRole('region', { name: 'New in the selected period' })).toContainText('connection refused to postgres');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Reset zoom' }).click();
+
+  // Sélection d'une période à la souris, puis zoom dessus
+  const a = (await page.locator('.bucket').nth(30).boundingBox())!;
+  const b = (await page.locator('.bucket').nth(50).boundingBox())!;
+  await page.mouse.move(a.x + 2, a.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(b.x + 2, b.y + 20, { steps: 5 });
+  await page.mouse.up();
+  await page.getByRole('button', { name: 'Zoom on this period' }).click();
+  await expect(page.getByRole('button', { name: 'Reset zoom' })).toBeVisible();
+  await page.getByRole('button', { name: 'Reset zoom' }).click();
+
+  // Les erreurs sont au milieu du fichier : hors de la fenêtre rendue tant qu'on ne filtre pas
+  await page.locator('.chip', { hasText: 'Error' }).click();
+  await rows(page).first().click();
+  await page.getByRole('button', { name: /Follow this identifier : req-9001/ }).click();
+  await expect(page.getByText(/Following req-9001: 30 entries over 58 s/)).toBeVisible();
+  await expect(rows(page).first()).toHaveClass(/r-error/);
+});
+
+test('détail sous la liste, surlignage et colonne redimensionnable', async ({ page }) => {
+  await page.getByRole('button', { name: /Nginx access/ }).click();
+  await expect(rows(page).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Display settings' }).click();
+  await page.getByRole('button', { name: 'Below' }).click();
+  await page.keyboard.press('Escape');
+  await rows(page).nth(2).click();
+  const list = (await page.locator('.tabpane:not([hidden]) .listpanel').boundingBox())!;
+  const side = (await page.getByRole('complementary', { name: 'Entry details' }).boundingBox())!;
+  expect(side.y).toBeGreaterThan(list.y + list.height - 1);
+  expect(side.width).toBeGreaterThan(list.width - 2);
+
+  await page.getByRole('button', { name: 'Saved filters and highlights' }).click();
+  await page.getByLabel('Text to highlight').fill('curl');
+  await page.getByRole('button', { name: 'Add' }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.row.hl').first()).toBeVisible();
+
+  // Élargir la colonne Source à la souris
+  const before = (await rows(page).first().locator('.c-m').boundingBox())!.x;
+  const grip = (await page.locator('.tabpane:not([hidden]) .col-resize').boundingBox())!;
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + 120, grip.y + grip.height / 2, { steps: 4 });
+  await page.mouse.up();
+  expect((await rows(page).first().locator('.c-m').boundingBox())!.x).toBeGreaterThan(before + 80);
+});
+
+test('fichier récent : rouvert depuis l’accueil avec ses filtres', async ({ page }) => {
+  // Le sélecteur de fichiers natif ne s'automatise pas : on inscrit directement un fichier récent,
+  // avec une poignée du système de fichiers privé du navigateur.
+  const supported = await page.evaluate(async () => {
+    if (!('showOpenFilePicker' in window)) return false;
+    const dir = await navigator.storage.getDirectory();
+    const handle = await dir.getFileHandle('recent.log', { create: true });
+    const w = await handle.createWritable();
+    await w.write('2026-11-27 10:00:00 ERROR [db] boom\n2026-11-27 10:00:01 INFO [api] ok\n2026-11-27 10:00:02 WARN [api] slow\n');
+    await w.close();
+    const file = await handle.getFile();
+    await new Promise<void>((resolve, reject) => {
+      const req = indexedDB.open('logfern', 1);
+      req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains('recent')) req.result.createObjectStore('recent', { keyPath: 'key' }); };
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const tx = req.result.transaction('recent', 'readwrite');
+        tx.objectStore('recent').put({
+          key: file.name + '|' + file.size + '|' + file.lastModified, name: file.name, size: file.size, lastModified: file.lastModified, openedAt: Date.now(), handle,
+          state: { query: 'api', regex: false, source: '', levels: { fatal: true, error: true, warn: true, info: true, debug: true, trace: true, none: true } },
+        });
+        tx.oncomplete = () => { req.result.close(); resolve(); };
+        tx.onerror = () => reject(tx.error);
+      };
+    });
+    return true;
+  });
+  test.skip(!supported, 'accès aux fichiers non disponible dans ce navigateur');
+
+  await page.reload();
+  const recent = page.getByRole('region', { name: 'Recent files' });
+  await expect(recent).toContainText('recent.log');
+  await recent.getByRole('button', { name: /recent\.log/ }).click();
+  // Les filtres mémorisés sont rétablis : seules les 2 lignes « api »
+  await expect(page.getByRole('combobox', { name: 'Search the logs' })).toHaveValue('api');
+  await expect(rows(page)).toHaveCount(2);
+
+  // Un nouveau filtre est mémorisé à son tour
+  await page.getByRole('combobox', { name: 'Search the logs' }).fill('boom');
+  await expect(rows(page)).toHaveCount(1);
+  await page.waitForTimeout(1200);
+  await page.reload();
+  await expect(page.getByRole('region', { name: 'Recent files' })).toContainText('boom');
+});

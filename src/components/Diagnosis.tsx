@@ -3,7 +3,8 @@
 import { Fragment, useState } from 'react';
 import { usePrefs } from '../prefs';
 import { searchLinks, searchableMessage, type Issue, type Rule } from '../lib/diagnose';
-import { fmtFull, fmtNum } from '../lib/format';
+import { fmtDuration, fmtFull, fmtNum } from '../lib/format';
+import type { Incident } from '../lib/incidents';
 import type { LogEntry } from '../lib/types';
 import { IconChevron, IconClose, IconCopy, IconDownload, IconExternal, IconStethoscope } from './Icons';
 
@@ -82,10 +83,12 @@ interface PanelProps {
   onClose: () => void;
   onCopyReport: () => void;
   onDownloadReport: () => void;
+  incidents: Incident[];
+  onShowPeriod: (inc: Incident) => void;
 }
 
 /** Vue d'ensemble des problèmes détectés dans le fichier. */
-export function DiagnosticPanel({ issues, activeId, onShow, onClose, onCopyReport, onDownloadReport }: PanelProps) {
+export function DiagnosticPanel({ issues, activeId, onShow, onClose, onCopyReport, onDownloadReport, incidents, onShowPeriod }: PanelProps) {
   const { prefs, t } = usePrefs();
   const [open, setOpen] = useState<string | null>(activeId);
   return (
@@ -102,6 +105,20 @@ export function DiagnosticPanel({ issues, activeId, onShow, onClose, onCopyRepor
             <button type="button" className="btn btn-sm" onClick={onCopyReport}><IconCopy size={15} />{t.report.copy}</button>
             <button type="button" className="btn btn-sm" onClick={onDownloadReport}><IconDownload size={15} />{t.report.download}</button>
           </div>
+        )}
+        {incidents.length > 0 && (
+          <section className="section" aria-label={t.diag.incidents}>
+            <span className="lbl">{t.diag.incidents}</span>
+            <span className="muted" style={{ fontSize: 13 }}>{t.diag.incidentsIntro}</span>
+            {incidents.map((inc) => (
+              <div key={inc.start} className="diag incident">
+                <b style={{ color: 'var(--text-strong)' }}>{fmtFull(inc.start)} → {fmtFull(inc.end)}</b>
+                <span>{t.diag.incident(fmtNum(inc.count), fmtDuration(Math.max(1000, inc.end - inc.start)))}{inc.sources.length ? ' · ' + inc.sources.map((s) => s.name).join(', ') : ''}</span>
+                <ul>{inc.messages.map((m) => <li key={m.text}><span className="mono">{m.text}</span> <span className="muted">× {fmtNum(m.count)}</span></li>)}</ul>
+                <button type="button" className="btn btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => onShowPeriod(inc)}>{t.diag.showPeriod}</button>
+              </div>
+            ))}
+          </section>
         )}
         {issues === null && <div className="spin" aria-hidden="true" />}
         {issues && !issues.length && <p style={{ margin: 0 }}>{t.diag.none}</p>}

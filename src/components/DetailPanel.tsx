@@ -1,16 +1,18 @@
 // Contenu du panneau latéral détaillant l'entrée sélectionnée.
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { usePrefs } from '../prefs';
 import { flatten, type FlatField } from '../lib/parse';
 import { fmtFull, fmtNum } from '../lib/format';
 import { displayMsg } from '../lib/display';
+import { foldStack, formatSql, prettyRaw } from '../lib/pretty';
+import { isIdLike } from '../lib/incidents';
 import { diagnose } from '../lib/diagnose';
-import { winEventLabel } from '../lib/winEvents';
+import { winEventLabel, winValueLabel } from '../lib/winEvents';
 import { LV_SHORT, type FileKind, type LogEntry } from '../lib/types';
 import type { GroupInfo } from '../lib/view';
 import { EntryDiagnosis } from './Diagnosis';
-import { IconClose, IconContext, IconCopy, IconDown, IconFilter, IconMinus, IconPin, IconSearch, IconUp } from './Icons';
+import { IconClose, IconContext, IconCopy, IconDown, IconFilter, IconMinus, IconPin, IconRoute, IconSearch, IconUp } from './Icons';
 
 interface Props {
   entry: LogEntry;
@@ -28,21 +30,32 @@ interface Props {
   onExcludeSource: () => void;
   pinned: boolean;
   onPin: () => void;
+  onFollow: (id: string) => void;
 }
 
-/** Indentation simple d'un XML sur une ligne (événements Windows). */
-function prettyXml(xml: string): string {
-  if (!xml.startsWith('<') || xml.includes('\n')) return xml;
-  let depth = 0;
-  return xml.replace(/>\s*</g, '>\n<').split('\n').map((line) => {
-    if (/^<\//.test(line)) depth = Math.max(0, depth - 1);
-    const out = '  '.repeat(depth) + line;
-    if (/^<[^!?/][^>]*[^/]>$/.test(line) && !/<\/[^>]+>$/.test(line)) depth++;
-    return out;
-  }).join('\n');
+/** Trace de pile : les suites de lignes de bibliothèques sont repliées, le code de l'application reste visible. */
+function StackTrace({ lines }: { lines: string[] }) {
+  const { t } = usePrefs();
+  const parts = useMemo(() => foldStack(lines), [lines]);
+  const [open, setOpen] = useState<ReadonlySet<number>>(() => new Set());
+  const toggle = (i: number) => { const next = new Set(open); if (next.has(i)) next.delete(i); else next.add(i); setOpen(next); };
+  return (
+    <div className="codebox stack">
+      {parts.map((p, i) => (p.kind === 'line'
+        ? <div key={i}>{p.text}</div>
+        : (
+          <div key={i}>
+            <button type="button" className="fold" aria-expanded={open.has(i)} onClick={() => toggle(i)}>
+              {open.has(i) ? '▾' : '▸'} {t.detail.frames(p.lines.length)} · {open.has(i) ? t.detail.framesHide : t.detail.framesShow}
+            </button>
+            {open.has(i) && p.lines.map((l, k) => <div key={k} className="lib">{l}</div>)}
+          </div>
+        )))}
+    </div>
+  );
 }
 
-function KvRow({ k, v, kind = 'str', depth = 0, onSearch, onExclude }: { k: string; v: string; kind?: string; depth?: number; onSearch?: (v: string) => void; onExclude?: (v: string) => void }) {
+function KvRow({ k, v, kind = 'str', depth = 0, note, onSearch, onExclude, onFollow }: { k: string; v: string; kind?: string; depth?: number; /** Signification d'une valeur codée. */ note?: string; onSearch?: (v: string) => void; onExclude?: (v: string) => void; onFollow?: (v: string) => void }) {
   const { t } = usePrefs();
   return (
     <div className="kv">
@@ -50,7 +63,8 @@ function KvRow({ k, v, kind = 'str', depth = 0, onSearch, onExclude }: { k: stri
       {onSearch && kind !== 'obj'
         ? (
           <span className="fv-wrap">
-            <button type="button" className={'fv tv-' + kind} onClick={() => onSearch(v)} title={t.detail.searchValue}>{v}</button>
+            <button type="button" className={'fv tv-' + kind} onClick={() => onSearch(v)} title={t.detail.searchValue}>{v}{note && <span className="fv-note"> — {note}</span>}</button>
+            {onFollow && isIdLike(k, v) && <button type="button" className="fv-x follow" onClick={() => onFollow(v)} aria-label={t.detail.follow + ' : ' + v} title={t.detail.follow}><IconRoute size={15} /></button>}
             {onExclude && <button type="button" className="fv-x" onClick={() => onExclude(v)} aria-label={t.detail.excludeValue + ' : ' + v} title={t.detail.excludeValue}><IconMinus size={15} /></button>}
           </span>
         )
@@ -59,7 +73,7 @@ function KvRow({ k, v, kind = 'str', depth = 0, onSearch, onExclude }: { k: stri
   );
 }
 
-export function DetailPanel({ entry: sel, group: g, kind, onClose, onPrev, onNext, onContext, onSource, onSimilar, onCopy, onSearchValue, onExcludeValue, onExcludeSource, pinned, onPin }: Props) {
+export function DetailPanel({ entry: sel, group: g, kind, onClose, onPrev, onNext, onContext, onSource, onSimilar, onCopy, onSearchValue, onExcludeValue, onExcludeSource, pinned, onPin, onFollow }: Props) {
   const { prefs, t } = usePrefs();
   const L = prefs.lang;
   const isWinStructured = !!sel.win && !!sel.fields && 'System' in sel.fields;
@@ -69,6 +83,7 @@ export function DetailPanel({ entry: sel, group: g, kind, onClose, onPrev, onNex
     return fl;
   }, [sel, isWinStructured]);
   const rules = useMemo(() => diagnose(sel), [sel]);
+  const sql = useMemo(() => formatSql(sel.full || sel.msg), [sel]);
   const sys = (sel.win?.system ?? {}) as Record<string, unknown>;
   const str = (v: unknown) => (v === undefined || v === null ? '' : String(v));
   const chan = str(sys.Channel);
@@ -129,6 +144,13 @@ export function DetailPanel({ entry: sel, group: g, kind, onClose, onPrev, onNex
 
         <EntryDiagnosis entry={sel} rules={rules} />
 
+        {sql && (
+          <div className="section">
+            <span className="lbl">{t.detail.sql}</span>
+            <pre className="codebox">{sql}</pre>
+          </div>
+        )}
+
         {winMeta.length > 0 && (
           <div className="section">
             <span className="lbl">{t.detail.win.title}</span>
@@ -139,27 +161,27 @@ export function DetailPanel({ entry: sel, group: g, kind, onClose, onPrev, onNex
         {winData.length > 0 && (
           <div className="section">
             <div className="section-head"><span className="lbl">{t.detail.win.data}</span><span style={{ fontSize: 12, color: 'var(--text-3)' }}>{t.detail.fieldsHint}</span></div>
-            <div>{winData.map(([k, v]) => <KvRow key={k} k={k} v={v} onSearch={onSearchValue} onExclude={onExcludeValue} />)}</div>
+            <div>{winData.map(([k, v]) => <KvRow key={k} k={k} v={v} note={winValueLabel(k, v, L)} onSearch={onSearchValue} onExclude={onExcludeValue} onFollow={onFollow} />)}</div>
           </div>
         )}
 
         {sel.extra.length > 0 && (
           <div className="section">
             <span className="lbl">{t.detail.stack}</span>
-            <pre className="codebox" style={{ color: 'var(--stack)' }}>{sel.extra.join('\n')}</pre>
+            <StackTrace key={sel.id} lines={sel.extra} />
           </div>
         )}
 
         {fields.length > 0 && (
           <div className="section">
             <div className="section-head"><span className="lbl">{t.detail.fields}</span><span style={{ fontSize: 12, color: 'var(--text-3)' }}>{t.detail.fieldsHint}</span></div>
-            <div>{fields.map((f, i) => <KvRow key={i} k={f.k} v={f.v} kind={f.kind} depth={f.depth} onSearch={onSearchValue} onExclude={onExcludeValue} />)}</div>
+            <div>{fields.map((f, i) => <KvRow key={i} k={f.k} v={f.v} kind={f.kind} depth={f.depth} onSearch={onSearchValue} onExclude={onExcludeValue} onFollow={onFollow} />)}</div>
           </div>
         )}
 
         <details>
           <summary className="lbl">{t.detail.raw}</summary>
-          <pre className="codebox" style={{ marginTop: 8, color: 'var(--text-2)' }}>{prettyXml(sel.raw)}</pre>
+          <pre className="codebox" style={{ marginTop: 8, color: 'var(--text-2)' }}>{prettyRaw(sel.raw)}</pre>
         </details>
       </div>
     </>

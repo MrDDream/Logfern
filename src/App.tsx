@@ -3,13 +3,15 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { usePrefs } from './prefs';
+import { Brand } from './components/Brand';
 import { EmptyState } from './components/EmptyState';
+import { TopControls } from './components/TopControls';
 import { IconDownload } from './components/Icons';
 import { Viewer } from './components/Viewer';
 import { MERGED_TAB, Tabs, type Tab } from './components/Tabs';
-import { mergeData } from './lib/merge';
+import { mergeData, mergeIssues } from './lib/merge';
 import { unzip } from './lib/zip';
-import { diagnoseAll, type Issue } from './lib/diagnose';
+import { addRecent, canPick, clearRecent, droppedHandles, fileKey, listRecent, pickFiles, readRecent, saveState, type RecentFile, type ViewerState } from './lib/recent';
 import { LoadError, type Progress, type ProgressStep } from './lib/load';
 import { openFile, openText as loadTextJob, type LoadResult } from './lib/loadClient';
 import { fmtSize } from './lib/format';
@@ -43,15 +45,17 @@ export default function App() {
   const [mergedOpened, setMergedOpened] = useState(false);
   const merged = useMemo(() => {
     if (!mergedOpened || tabs.length < 2) return null;
-    const data = mergeData(tabs.map((x) => x.data), t.tabs.allName);
-    const issues = new Promise<Issue[]>((resolve) => setTimeout(() => resolve(diagnoseAll(data.entries)), 60));
-    return { data, issues, key: tabs.map((x) => x.id).join('-') };
+    const m = mergeData(tabs.map((x) => x.data), t.tabs.allName);
+    // Le diagnostic réunit ceux des fichiers, déjà calculés en arrière-plan
+    const issues = Promise.all(tabs.map((x) => x.issues)).then((lists) => mergeIssues(lists, m));
+    return { data: m.data, issues, key: tabs.map((x) => x.id).join('-') };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tabs, mergedOpened]);
   const selectTab = (id: number) => { if (id === MERGED_TAB) setMergedOpened(true); setActiveId(id); };
   const data = activeId === MERGED_TAB ? merged?.data ?? null : tabs.find((x) => x.id === activeId)?.data ?? null;
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
+  const [actionsEl, setActionsEl] = useState<HTMLElement | null>(null);
   const [step, setStep] = useState<ProgressStep | null>(null);
   const [errors, setErrors] = useState<unknown[]>([]);
   const [dragging, setDragging] = useState(false);
@@ -67,8 +71,20 @@ export default function App() {
     setStep(s);
   };
 
+  // Fichiers récents (navigateurs qui savent rouvrir un fichier) : poignée d'accès et filtres mémorisés
+  const [recent, setRecent] = useState<RecentFile[]>([]);
+  const extras = useRef(new WeakMap<File, { handle?: FileSystemFileHandle; state?: ViewerState }>());
+  const refreshRecent = () => { listRecent().then(setRecent); };
+  useEffect(refreshRecent, []);
+  const [updateReady, setUpdateReady] = useState(false);
+  useEffect(() => {
+    const on = () => setUpdateReady(true);
+    window.addEventListener('logfern:update', on);
+    return () => window.removeEventListener('logfern:update', on);
+  }, []);
+
   /** Charge une série de fichiers l'un après l'autre ; chacun ouvre un onglet. */
-  const run = async (jobs: { key: string; load: (p: Progress) => Promise<LoadResult> }[]) => {
+  const run = async (jobs: { key: string; file?: File; load: (p: Progress) => Promise<LoadResult> }[]) => {
     if (busy.current) return;
     busy.current = true;
     try {
@@ -79,7 +95,9 @@ export default function App() {
         try {
           const res = await job.load(progress);
           const id = nextId.current++;
-          tabsRef.current = [...tabsRef.current, { id, key: job.key, data: res.data, issues: res.issues }];
+          const extra = job.file ? extras.current.get(job.file) : undefined;
+          tabsRef.current = [...tabsRef.current, { id, key: job.key, data: res.data, issues: res.issues, initial: extra?.state, persist: !!extra?.handle }];
+          if (job.file && extra?.handle) addRecent(job.file, extra.handle, extra.state).then(refreshRecent);
           setTabs(tabsRef.current);
           setActiveId(id);
         } catch (e) {
@@ -114,11 +132,22 @@ export default function App() {
     const files = list.some((f) => /\.zip$/i.test(f.name)) ? await expandZips(list) : list;
     return runJobs(files);
   };
-  const runJobs = (files: File[]) => run(files.map((f) => ({ key: f.name + '|' + f.size + '|' + f.lastModified, load: (p: Progress) => openFile(f, p) })));
+  const runJobs = (files: File[]) => run(files.map((f) => ({ key: fileKey(f), file: f, load: (p: Progress) => openFile(f, p) })));
   const openFiles = (files: File[]) => {
     setErrors([]);
     if (files.some((f) => f.size > BIG_FILE)) setPendingBig(files);
     else loadFiles(files);
+  };
+  /** Ouvre des fichiers accompagnés de leur poignée d'accès (sélecteur natif, dépôt, « Ouvrir avec », récents). */
+  const openWithHandles = (list: { file: File; handle?: FileSystemFileHandle; state?: ViewerState }[]) => {
+    for (const x of list) if (x.handle || x.state) extras.current.set(x.file, { handle: x.handle, state: x.state });
+    openFiles(list.map((x) => x.file));
+  };
+  const pick = canPick() ? () => { pickFiles().then((picked) => { if (picked.length) openWithHandles(picked); }); } : undefined;
+  const openRecent = async (r: RecentFile) => {
+    const file = await readRecent(r);
+    if (!file) { setErrors([new Error(t.home.recentDenied(r.name))]); return; }
+    openWithHandles([{ file, handle: r.handle, state: r.state }]);
   };
   const openText = (text: string, name: string) => { setErrors([]); return run([{ key: 'text|' + nextId.current + '|' + Date.now(), load: (p) => loadTextJob(text, name, text.length, p) }]); };
   const closeTab = (id: number) => {
@@ -136,8 +165,17 @@ export default function App() {
   };
 
   // Glisser-déposer sur toute la fenêtre
-  const openFilesRef = useRef(openFiles);
-  openFilesRef.current = openFiles;
+  const openHandlesRef = useRef(openWithHandles);
+  openHandlesRef.current = openWithHandles;
+  // « Ouvrir avec logfern » (application installée) : les fichiers arrivent par la file de lancement
+  useEffect(() => {
+    const lq = (window as Window & { launchQueue?: { setConsumer: (c: (p: { files?: FileSystemFileHandle[] }) => void) => void } }).launchQueue;
+    lq?.setConsumer(async (params) => {
+      if (!params.files?.length) return;
+      const list = await Promise.all(params.files.map(async (handle) => ({ file: await handle.getFile(), handle })));
+      openHandlesRef.current(list);
+    });
+  }, []);
   useEffect(() => {
     const hasFiles = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files');
     const onEnter = (e: DragEvent) => {
@@ -157,7 +195,11 @@ export default function App() {
       dragDepth.current = 0;
       setDragging(false);
       const files = Array.from(e.dataTransfer?.files ?? []);
-      if (files.length) openFilesRef.current(files);
+      if (!files.length) return;
+      // Les poignées doivent être demandées pendant l'événement ; elles arrivent dans le même ordre que les fichiers
+      droppedHandles(e.dataTransfer).then((handles) => {
+        openHandlesRef.current(files.map((file, i) => ({ file, handle: handles.length === files.length ? handles[i] : undefined })));
+      });
     };
     window.addEventListener('dragenter', onEnter);
     window.addEventListener('dragover', onOver);
@@ -170,6 +212,9 @@ export default function App() {
       window.removeEventListener('drop', onDrop);
     };
   }, []);
+
+  // Changement de fichier : retour en haut de page (sur petit écran, la page d'accueil peut avoir défilé)
+  useEffect(() => { window.scrollTo?.(0, 0); }, [activeId, tabs.length]);
 
   // Erreur pendant qu'un fichier est déjà ouvert : affichée en toast quelques secondes
   useEffect(() => {
@@ -184,19 +229,30 @@ export default function App() {
 
   return (
     <div className={data ? 'app app-viewer' : 'app'}>
+      {tabs.length > 0 && (
+        <header className="topbar">
+          <Brand />
+          <Tabs tabs={tabs} activeId={activeId} onSelect={selectTab} onClose={closeTab} onOpen={openFiles} onPick={pick} />
+          <div className="topbar-end">
+            {/* Le lecteur actif y place ses boutons (statistiques, diagnostic) */}
+            <div className="viewer-actions" ref={setActionsEl} />
+            <TopControls />
+          </div>
+        </header>
+      )}
       {tabs.map((tab) => (
         <div key={tab.id} className="tabpane" hidden={tab.id !== activeId}>
-          <Viewer data={tab.data} issues={tab.issues} active={tab.id === activeId}
-            tabBar={<Tabs tabs={tabs} activeId={activeId} onSelect={selectTab} onClose={closeTab} onOpen={openFiles} />} />
+          <Viewer data={tab.data} issues={tab.issues} active={tab.id === activeId} actionsEl={actionsEl} initial={tab.initial}
+            onState={tab.persist ? (st) => { saveState(tab.key, st); } : undefined} />
         </div>
       ))}
       {merged && (
         <div key={merged.key} className="tabpane" hidden={activeId !== MERGED_TAB}>
-          <Viewer data={merged.data} issues={merged.issues} active={activeId === MERGED_TAB}
-            tabBar={<Tabs tabs={tabs} activeId={activeId} onSelect={selectTab} onClose={closeTab} onOpen={openFiles} />} />
+          <Viewer data={merged.data} issues={merged.issues} active={activeId === MERGED_TAB} actionsEl={actionsEl} />
         </div>
       )}
-      {!data && <EmptyState error={errorMsg} onFiles={openFiles} onText={openText} onSample={openSample} />}
+      {!data && <EmptyState error={errorMsg} onFiles={openFiles} onText={openText} onSample={openSample} onPick={pick}
+        recent={recent} onOpenRecent={openRecent} onClearRecent={() => { clearRecent().then(refreshRecent); }} />}
 
       {data && errorMsg && <div className="toast" role="alert" style={{ whiteSpace: 'pre-line' }}>{errorMsg}</div>}
 
@@ -214,6 +270,13 @@ export default function App() {
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {updateReady && (
+        <div className="toast update" role="status">
+          {t.home.updateReady}
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => window.location.reload()}>{t.home.reload}</button>
         </div>
       )}
 

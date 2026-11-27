@@ -22,10 +22,12 @@ export interface UiPrefs {
   tz: 'local' | 'utc';
   /** Colonne « écart avec la ligne précédente ». */
   delta: boolean;
+  /** Emplacement du panneau de détail : à droite de la liste ou dessous. */
+  detailPos: 'right' | 'bottom';
 }
 
-export const DEFAULT_DISPLAY: Pick<UiPrefs, 'density' | 'textSize' | 'font' | 'lineNumbers' | 'tz' | 'delta'> = {
-  density: 'comfortable', textSize: 'm', font: 'jetbrains', lineNumbers: true, tz: 'local', delta: false,
+export const DEFAULT_DISPLAY: Pick<UiPrefs, 'density' | 'textSize' | 'font' | 'lineNumbers' | 'tz' | 'delta' | 'detailPos'> = {
+  density: 'comfortable', textSize: 'm', font: 'jetbrains', lineNumbers: true, tz: 'local', delta: false, detailPos: 'right',
 };
 const DEFAULTS: UiPrefs = { lang: 'en', theme: 'dark', ...DEFAULT_DISPLAY };
 const KEY = 'logfern.ui';

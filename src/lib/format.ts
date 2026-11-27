@@ -76,11 +76,11 @@ export function fmtDelta(ms: number): string {
 }
 
 /**
- * Convertit la valeur d'un champ `time` (HH:MM[:SS]) ou `datetime-local` en millisecondes,
+ * Convertit une heure saisie (`HH:MM[:SS]`, éventuellement précédée de `AAAA-MM-JJ`) en millisecondes,
  * dans le fuseau d'affichage. `baseMs` donne le jour quand seule l'heure est saisie.
  */
 export function parseTimeInput(value: string, baseMs: number): number | null {
-  const m = value.match(/^(?:(\d{4})-(\d{2})-(\d{2})T)?(\d{2}):(\d{2})(?::(\d{2}))?/);
+  const m = value.trim().match(/^(?:(\d{4})-(\d{2})-(\d{2})[T ])?(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
   if (!m) return null;
   const b = parts(baseMs);
   const [y, mo, d] = m[1] ? [+m[1], +m[2], +m[3]] : [b.y, b.mo, b.d];
@@ -88,11 +88,11 @@ export function parseTimeInput(value: string, baseMs: number): number | null {
   return utc ? Date.UTC(...args) : new Date(...args).getTime();
 }
 
-/** Valeur initiale d'un champ `time` ou `datetime-local` pour un instant donné. */
+/** Heure au format de saisie (24 h), avec la date si le fichier couvre plusieurs jours. */
 export function toTimeInput(ms: number, withDate: boolean): string {
   const p = parts(ms);
   const t = pad(p.h) + ':' + pad(p.mi) + ':' + pad(p.s);
-  return withDate ? p.y + '-' + pad(p.mo) + '-' + pad(p.d) + 'T' + t : t;
+  return withDate ? p.y + '-' + pad(p.mo) + '-' + pad(p.d) + ' ' + t : t;
 }
 
 export function fmtDuration(ms: number): string {

@@ -135,7 +135,7 @@ describe('Windows', () => {
 
 describe('vue filtrée', () => {
   const res = parseAll(makeSample('text', 'fr').text);
-  const base = { query: '', regex: false, levels: ALL_LEVELS(), source: '', range: null, group: false, newest: false, issue: null, lang: 'en' as const, keys: new Set<string>(), pins: null };
+  const base = { query: '', regex: false, levels: ALL_LEVELS(), source: '', range: null, group: false, newest: false, issue: null, lang: 'en' as const, keys: new Set<string>(), pins: null, follow: null };
 
   it('filtre par texte et par niveau', () => {
     const v = computeView(res.entries, res.tMin, res.tMax, { ...base, query: 'postgres' });

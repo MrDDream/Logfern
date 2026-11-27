@@ -26,6 +26,8 @@ export interface Filters {
   keys: ReadonlySet<string>;
   /** Entrées épinglées à afficher seules (null = pas de filtre). */
   pins: ReadonlySet<number> | null;
+  /** Identifiant suivi : seules les entrées qui le contiennent sont gardées (null = pas de suivi). */
+  follow: string | null;
 }
 
 export interface GroupInfo { e: LogEntry; count: number; first: number | null; last: number | null }
@@ -74,6 +76,7 @@ export function computeView(entries: LogEntry[], tMin: number, tMax: number, f: 
     if (srcQ && (!e.source || e.source.toLowerCase().indexOf(srcQ) < 0)) continue;
     if (f.issue && !f.issue.has(e.id)) continue;
     if (f.pins && !f.pins.has(e.id)) continue;
+    if (f.follow && !e.raw.includes(f.follow)) continue;
     if (re && !re.test(e.raw) && !re.test(e.msg) && !(e.win && !e.full && re.test(displayMsg(e, f.lang)))) continue;
     if (q && !matchQuery(q, e, f.lang)) continue;
     const inRange = !f.range || (e.time !== null && e.time >= f.range[0] && e.time < f.range[1]);
@@ -105,10 +108,12 @@ export function computeView(entries: LogEntry[], tMin: number, tMax: number, f: 
   if (f.newest) rows = rows.slice().reverse();
 
   let hist: Histogram | null = null;
-  if (tMax > tMin && timed.length > 1) {
+  if (tMax > tMin && entries.length > 1) {
     const w = (tMax - tMin) / HIST_N;
     const B: Bucket[] = Array.from({ length: HIST_N }, () => ({ e: 0, w: 0, o: 0 }));
     for (const te of timed) {
+      // Hors des bornes affichées (histogramme zoomé)
+      if (te.time! < tMin || te.time! > tMax) continue;
       const b = B[Math.min(HIST_N - 1, Math.max(0, Math.floor((te.time! - tMin) / w)))];
       if (te.lv === 'error' || te.lv === 'fatal') b.e++;
       else if (te.lv === 'warn') b.w++;

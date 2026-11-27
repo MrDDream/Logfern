@@ -39,11 +39,14 @@ le drapeau en haut à droite.
 - **Diagnostic** : près de 60 règles intégrées pour Windows, Linux, conteneurs et Kubernetes, serveurs web, applications et bases de données (services qui plantent, redémarrages inattendus, échecs de connexion, OOM killer, disque plein, force brute SSH, certificats TLS, erreurs 5xx, images introuvables, pools de connexions, interblocages…). Chacune explique ce que ça veut dire, liste quoi vérifier avec des commandes prêtes à l’emploi et propose des liens de recherche. La vue **Diagnostic** résume les problèmes du fichier, filtre leurs entrées en un clic et exporte un rapport Markdown.
 - **Une recherche qui suit vos besoins** : tapez des mots (tous requis), des `"phrases exactes"`, des `-exclusions` et des filtres par champ comme `level:>=warn`, `source:nginx` ou `status:>=500` ; ou passez en expression régulière. Puces de niveau, filtre de source avec suggestions et période glissée sur l’histogramme complètent le tout.
 - **Plusieurs fichiers à la fois** : ouvrez ou déposez plusieurs fichiers (ou un `.zip`) ; chacun a son onglet et ses propres filtres. **Tous les fichiers** les fusionne en une seule frise pour corréler, par exemple, une erreur d’application avec le journal système.
+- **Incidents et nouveautés** : les rafales d’erreurs sont repérées et résumées (quand, combien, quels messages) ; choisissez une période pour lister les messages qui y apparaissent pour la première fois, et repérez les alertes et erreurs rares.
+- **Suivre un identifiant** : cliquez un identifiant de requête, de session ou d’ouverture de session pour voir son fil à travers les lignes, et à travers les fichiers dans la vue fusionnée.
 - **Statistiques** : sources, messages, IP, chemins, statuts HTTP ou ID d’événements les plus fréquents parmi les entrées filtrées ; un clic filtre sur la valeur.
 - **Voir l’essentiel** : regroupement des messages qui ne diffèrent que par des nombres ou identifiants, épingles, écart avec la ligne précédente, saut à une heure, lignes autour d’une entrée.
-- **Confortable à lire** : thèmes sombre et clair, espacement, taille du texte et police réglables, heure locale ou UTC, panneau de détail redimensionnable, navigation au clavier.
+- **Confortable à lire** : thèmes sombre et clair, espacement, taille du texte et police réglables, heure locale ou UTC, détail à droite ou en dessous, colonnes redimensionnables, surlignages personnalisés, filtres enregistrés, JSON et SQL indentés, traces de pile avec les lignes de bibliothèques repliées. Utilisable sur téléphone, et validé par un contrôle d’accessibilité automatique dans les deux thèmes.
+- **Export** : les entrées filtrées en texte, CSV ou JSON, et le diagnostic en rapport Markdown.
 - **Gros fichiers** : jusqu’à 250 000 entrées. L’analyse tourne en arrière-plan et la liste défile en continu : la page reste fluide.
-- **Fonctionne hors ligne** : installable ; une fois chargée, l’application tourne sans connexion.
+- **Fonctionne hors ligne** : installable ; une fois chargée, l’application tourne sans connexion. Installée, elle apparaît dans « Ouvrir avec » pour les fichiers de log, et Chrome et Edge listent les fichiers récents avec leurs derniers filtres (conservés sur votre appareil).
 - **Confidentiel par conception** : pas de serveur, pas de compte, pas de pistage, polices embarquées. Une politique de sécurité (`connect-src 'none'`) fait refuser par le navigateur lui-même toute requête réseau de la page. Les liens de recherche ne s’ouvrent qu’au clic, et la requête est nettoyée des données personnelles (IP, e-mails, identifiants, chemins utilisateur).
 
 ## Formats reconnus
@@ -89,7 +92,7 @@ Régénérez-les avec `npm run screenshots` (chaque passage de la CI les produit
 | `/` | Aller à la recherche |
 | `c` | Afficher le contexte de l’entrée sélectionnée |
 | `b` | Épingler ou désépingler l’entrée sélectionnée |
-| `Échap` | Fermer le panneau / effacer la recherche |
+| `Échap` | Fermer les suggestions, le panneau, puis effacer la recherche |
 | `←` `→` sur un onglet | Changer de fichier ; `Suppr` le ferme |
 
 ## Lancer en local
@@ -100,7 +103,7 @@ npm run dev        # serveur de développement
 npm run lint       # oxlint
 npm test           # tests unitaires et d’interface (Vitest + jsdom)
 npm run build      # vérification de types + build statique dans dist/
-npm run e2e        # tests navigateur sur le build (Playwright)
+npm run e2e        # tests navigateur sur le build (Playwright : fonctions, accessibilité, mobile)
 ```
 
 Le build est un site statique : hébergez `dist/` où vous voulez. Chaque push sur `main` lance le lint,
