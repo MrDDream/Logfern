@@ -1,4 +1,11 @@
-// Formatage des nombres, tailles et dates (locale française).
+// Formatage des nombres, tailles et dates selon la langue de l'interface.
+
+export type Lang = 'en' | 'fr';
+
+let lang: Lang = 'en';
+/** Appelé par le fournisseur i18n à chaque changement de langue. */
+export function setFormatLang(l: Lang): void { lang = l; }
+const locale = () => (lang === 'fr' ? 'fr-FR' : 'en-GB');
 
 export function pad(n: number | string, w = 2): string {
   let s = String(n);
@@ -7,13 +14,15 @@ export function pad(n: number | string, w = 2): string {
 }
 
 export function fmtNum(n: number): string {
-  return Number(n).toLocaleString('fr-FR');
+  return Number(n).toLocaleString(locale());
 }
 
 export function fmtSize(b: number): string {
-  if (b < 1024) return b + ' o';
-  if (b < 1048576) return (b / 1024).toFixed(1).replace('.', ',') + ' Ko';
-  return (b / 1048576).toFixed(1).replace('.', ',') + ' Mo';
+  const u = lang === 'fr' ? ['o', 'Ko', 'Mo'] : ['B', 'KB', 'MB'];
+  const dec = (x: number) => x.toFixed(1).replace('.', lang === 'fr' ? ',' : '.');
+  if (b < 1024) return b + ' ' + u[0];
+  if (b < 1048576) return dec(b / 1024) + ' ' + u[1];
+  return dec(b / 1048576) + ' ' + u[2];
 }
 
 export function fmtClock(ms: number): string {
@@ -30,7 +39,8 @@ export function fmtClockD(ms: number): string {
 export function fmtFull(ms: number, timeOnly?: boolean): string {
   if (timeOnly) return fmtClock(ms);
   const d = new Date(ms);
-  return d.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) + ' à ' + fmtClock(ms);
+  return d.toLocaleDateString(locale(), { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
+    + (lang === 'fr' ? ' à ' : ', ') + fmtClock(ms);
 }
 
 /** Libellé d'axe de l'histogramme, plus ou moins précis selon la durée couverte. */
@@ -48,13 +58,9 @@ export function fmtDuration(ms: number): string {
   const h = Math.floor(m / 60);
   if (h < 48) return h + ' h ' + pad(m % 60);
   const d = Math.floor(h / 24);
-  return d + ' j ' + (h % 24) + ' h';
+  return d + (lang === 'fr' ? ' j ' : ' d ') + (h % 24) + ' h';
 }
 
 export function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-export function plural(n: number, one: string, many: string): string {
-  return fmtNum(n) + ' ' + (n > 1 ? many : one);
 }

@@ -3,7 +3,17 @@
 export type Level = 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace';
 export type LevelKey = Level | 'none';
 export type Format = 'json' | 'logfmt' | 'access' | 'syslog' | 'text' | 'windows';
+/** Type de fichier détecté globalement pour les exports Windows (traduit par l'interface). */
+export type FileKind = 'evtx' | 'winxml' | 'pwsh' | 'jsonArray' | 'wincsv' | 'wintxt';
 export type Fields = Record<string, unknown>;
+
+/** Partie structurée d'un événement Windows : messages traduits et vue détaillée. */
+export interface WinInfo {
+  id: string;
+  provider: string;
+  data: Record<string, string>;
+  system: Fields;
+}
 
 /** Résultat brut d'un parseur pour une ligne / un événement. */
 export interface ParsedLine {
@@ -13,6 +23,7 @@ export interface ParsedLine {
   level: Level | null;
   /** Vrai quand le niveau est déduit du contenu (statut HTTP, mots-clés…). */
   levelGuess: boolean;
+  /** Message en anglais (sert à la recherche et au regroupement). */
   msg: string;
   /** Message complet (événements Windows rendus), sinon `msg`. */
   full?: string | null;
@@ -23,6 +34,7 @@ export interface ParsedLine {
   n?: number;
   /** Lignes de suite rattachées (traces de pile…). */
   extra?: string[];
+  win?: WinInfo;
 }
 
 /** Entrée normalisée affichée par logfern. */
@@ -50,14 +62,6 @@ export const LEVELS: LevelKey[] = ['fatal', 'error', 'warn', 'info', 'debug', 't
 
 export const LV_SHORT: Record<LevelKey, string> = {
   fatal: 'FTL', error: 'ERR', warn: 'WRN', info: 'INF', debug: 'DBG', trace: 'TRC', none: '···',
-};
-
-export const LV_LABEL: Record<LevelKey, string> = {
-  fatal: 'Fatal', error: 'Erreur', warn: 'Alerte', info: 'Info', debug: 'Debug', trace: 'Trace', none: 'Sans niveau',
-};
-
-export const FMT_LABEL: Record<Format, string> = {
-  json: 'JSON lines', logfmt: 'logfmt', access: 'Accès HTTP', syslog: 'Syslog', text: 'Texte', windows: 'Windows',
 };
 
 /** Nombre maximal d'entrées chargées par fichier. */

@@ -1,16 +1,21 @@
-// Panneau latéral (ou feuille sur mobile) détaillant l'entrée sélectionnée.
+// Contenu du panneau latéral détaillant l'entrée sélectionnée.
 
 import { useMemo } from 'react';
+import { usePrefs } from '../prefs';
 import { flatten, type FlatField } from '../lib/parse';
 import { fmtFull, fmtNum } from '../lib/format';
-import { FMT_LABEL, LV_LABEL, LV_SHORT, type LogEntry } from '../lib/types';
+import { displayMsg } from '../lib/display';
+import { diagnose } from '../lib/diagnose';
+import { winEventLabel } from '../lib/winEvents';
+import { LV_SHORT, type FileKind, type LogEntry } from '../lib/types';
 import type { GroupInfo } from '../lib/view';
+import { EntryDiagnosis } from './Diagnosis';
 import { IconClose, IconContext, IconCopy, IconDown, IconFilter, IconSearch, IconUp } from './Icons';
 
 interface Props {
   entry: LogEntry;
   group: GroupInfo | null;
-  kind: string | null;
+  kind: FileKind | null;
   onClose: () => void;
   onPrev: () => void;
   onNext: () => void;
@@ -21,97 +26,130 @@ interface Props {
   onSearchValue: (v: string) => void;
 }
 
-const smallBtn = { minHeight: 38, padding: '0 12px', fontSize: 13 } as const;
+/** Indentation simple d'un XML sur une ligne (événements Windows). */
+function prettyXml(xml: string): string {
+  if (!xml.startsWith('<') || xml.includes('\n')) return xml;
+  let depth = 0;
+  return xml.replace(/>\s*</g, '>\n<').split('\n').map((line) => {
+    if (/^<\//.test(line)) depth = Math.max(0, depth - 1);
+    const out = '  '.repeat(depth) + line;
+    if (/^<[^!?/][^>]*[^/]>$/.test(line) && !/<\/[^>]+>$/.test(line)) depth++;
+    return out;
+  }).join('\n');
+}
+
+function KvRow({ k, v, kind = 'str', depth = 0, onSearch }: { k: string; v: string; kind?: string; depth?: number; onSearch?: (v: string) => void }) {
+  const { t } = usePrefs();
+  return (
+    <div className="kv">
+      <span className="fk" style={{ paddingLeft: depth * 14 }} title={k}>{k}</span>
+      {onSearch && kind !== 'obj'
+        ? <button type="button" className={'fv tv-' + kind} onClick={() => onSearch(v)} title={t.detail.searchValue}>{v}</button>
+        : <span className={kind === 'obj' ? 'tv-obj' : 'fv tv-' + kind} style={{ cursor: 'default' }}>{v}</span>}
+    </div>
+  );
+}
 
 export function DetailPanel({ entry: sel, group: g, kind, onClose, onPrev, onNext, onContext, onSource, onSimilar, onCopy, onSearchValue }: Props) {
+  const { prefs, t } = usePrefs();
+  const L = prefs.lang;
+  const isWinStructured = !!sel.win && !!sel.fields && 'System' in sel.fields;
   const fields = useMemo(() => {
     const fl: FlatField[] = [];
-    if (sel.fields && typeof sel.fields === 'object') flatten(sel.fields, null, 0, fl);
+    if (sel.fields && typeof sel.fields === 'object' && !isWinStructured) flatten(sel.fields, null, 0, fl);
     return fl;
-  }, [sel]);
-  const sys = sel.fields?.['Système'] as { Channel?: string } | undefined;
-  const chan = sys?.Channel;
+  }, [sel, isWinStructured]);
+  const rules = useMemo(() => diagnose(sel), [sel]);
+  const sys = (sel.win?.system ?? {}) as Record<string, unknown>;
+  const str = (v: unknown) => (v === undefined || v === null ? '' : String(v));
+  const chan = str(sys.Channel);
+
+  // Mots-clés d'audit Windows : 0x8020… succès, 0x8010… échec
+  const kw = str(sys.Keywords).toLowerCase();
+  const audit = kw.startsWith('0x8020') ? t.detail.win.auditSuccess : kw.startsWith('0x8010') ? t.detail.win.auditFailure : '';
+
+  const winMeta: [string, string][] = sel.win ? ([
+    [t.detail.win.eventId, sel.win.id + (winEventLabel(sel.win.id, sel.win.provider, L) ? ' · ' + winEventLabel(sel.win.id, sel.win.provider, L) : '')],
+    [t.detail.win.provider, sel.win.provider],
+    [t.detail.win.channel, chan],
+    [t.detail.win.computer, str(sys.Computer)],
+    [t.detail.win.user, str(sys.UserID)],
+    [t.detail.win.process, sys.ProcessID ? str(sys.ProcessID) + (sys.ThreadID ? ' / ' + str(sys.ThreadID) : '') : ''],
+    [t.detail.win.task, str(sys.Task) && str(sys.Task) !== '0' ? str(sys.Task) : ''],
+    [t.detail.win.keywords, audit || (kw && kw !== '0x8000000000000000' ? str(sys.Keywords) : '')],
+    [t.detail.win.record, str(sys.EventRecordID)],
+  ] as [string, string][]).filter(([, v]) => v !== '') : [];
+  const winData = sel.win ? Object.entries(sel.win.data).filter(([, v]) => v !== '') : [];
 
   return (
     <>
-      <button className="sheet-backdrop" type="button" aria-label="Fermer le détail" onClick={onClose} />
-      <aside className="panel detail" aria-label="Détail de l’entrée">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 6px 6px 16px', borderBottom: '1px solid #1F262A', flex: 'none' }}>
-          <span className={'lv lv-' + sel.lv}>{LV_SHORT[sel.lv]}</span>
-          <span style={{ flex: 1, minWidth: 0, fontSize: 13, color: '#A7B3B8', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            N° {sel.n} · {kind || FMT_LABEL[sel.format]}{chan ? ' · ' + chan : ''}
-          </span>
-          <button className="icon-btn" type="button" aria-label="Entrée précédente" title="Entrée précédente (↑)" onClick={onPrev}><IconUp size={18} /></button>
-          <button className="icon-btn" type="button" aria-label="Entrée suivante" title="Entrée suivante (↓)" onClick={onNext}><IconDown size={18} /></button>
-          <button className="icon-btn" type="button" aria-label="Fermer le détail" title="Fermer (Échap)" onClick={onClose}><IconClose size={18} /></button>
+      <div className="side-head">
+        <span className={'lv lv-' + sel.lv}>{LV_SHORT[sel.lv]}</span>
+        <span style={{ flex: 1, minWidth: 0, fontSize: 13.5, color: 'var(--text-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {t.detail.record} {sel.n} · {kind ? t.kinds[kind] : t.formats[sel.format]}{chan ? ' · ' + chan : ''}
+        </span>
+        <button className="icon-btn" type="button" aria-label={t.detail.prev} title={t.detail.prev} onClick={onPrev}><IconUp size={18} /></button>
+        <button className="icon-btn" type="button" aria-label={t.detail.next} title={t.detail.next} onClick={onNext}><IconDown size={18} /></button>
+        <button className="icon-btn" type="button" aria-label={t.detail.close} title={t.detail.close} onClick={onClose}><IconClose size={18} /></button>
+      </div>
+
+      <div className="side-body">
+        <pre className="msgbox">{sel.full || displayMsg(sel, L) || t.detail.empty}</pre>
+
+        <div className="meta">
+          <div><span className="lbl">{t.detail.timestamp}</span><span className="v">{sel.time !== null ? fmtFull(sel.time, sel.timeOnly) : t.viewer.noTime}</span></div>
+          <div><span className="lbl">{t.detail.level}</span><span className="v">{t.levels[sel.lv]}{sel.levelGuess ? t.detail.guessed : ''}</span></div>
+          <div><span className="lbl">{t.detail.source}</span><span className="v mono" style={{ fontSize: 13.5 }}>{sel.source || '—'}</span></div>
         </div>
 
-        <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '16px 16px 24px', display: 'flex', flexDirection: 'column', gap: 18 }}>
-          <pre className="codebox" style={{ fontSize: 13.5, color: '#F1F5F6', background: 'transparent', border: 0, padding: 0, maxHeight: 'none' }}>
-            {sel.full || sel.msg || '(vide)'}
-          </pre>
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 14 }}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
-              <span className="lbl">Horodatage</span>
-              <span style={{ fontSize: 13, color: '#E7EDEF' }}>{sel.time !== null ? fmtFull(sel.time, sel.timeOnly) : 'Sans horodatage'}</span>
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
-              <span className="lbl">Niveau</span>
-              <span style={{ fontSize: 13, color: '#E7EDEF' }}>{LV_LABEL[sel.lv]}{sel.levelGuess ? ' (déduit du contenu)' : ''}</span>
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0, gridColumn: '1 / -1' }}>
-              <span className="lbl">Source</span>
-              <span className="mono" style={{ fontSize: 13, color: '#E7EDEF', wordBreak: 'break-word' }}>{sel.source || '—'}</span>
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-            <button className="btn" type="button" onClick={onContext} style={smallBtn}><IconContext size={15} />Voir le contexte</button>
-            {sel.source && <button className="btn" type="button" onClick={onSource} style={smallBtn}><IconFilter size={15} />Cette source</button>}
-            <button className="btn" type="button" onClick={onSimilar} style={smallBtn}><IconSearch size={15} />Messages similaires</button>
-            <button className="btn" type="button" onClick={onCopy} style={smallBtn}><IconCopy size={15} />Copier</button>
-          </div>
-
-          {g && g.count > 1 && (
-            <div style={{ padding: '10px 12px', borderRadius: 9, background: '#132219', border: '1px solid #22402F', fontSize: 13, lineHeight: 1.5, color: '#D6EEDD' }}>
-              {fmtNum(g.count)} occurrences de ce message
-              {g.first !== null && g.last !== null ? ', du ' + fmtFull(g.first, sel.timeOnly) + ' au ' + fmtFull(g.last, sel.timeOnly) : ''}.
-            </div>
-          )}
-
-          {sel.extra.length > 0 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <span className="lbl">Suite (trace de pile)</span>
-              <pre className="codebox" style={{ color: '#FFB4AC' }}>{sel.extra.join('\n')}</pre>
-            </div>
-          )}
-
-          {fields.length > 0 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
-                <span className="lbl">Champs</span>
-                <span style={{ fontSize: 12, color: '#8A979D' }}>cliquez une valeur pour la rechercher</span>
-              </div>
-              <div>
-                {fields.map((f, i) => (
-                  <div key={i} className="fr">
-                    <span className="fk" style={{ paddingLeft: f.depth * 14 }} title={f.k}>{f.k}</span>
-                    {f.kind === 'obj'
-                      ? <span className="tv-obj">{f.v}</span>
-                      : <button type="button" className={'fv tv-' + f.kind} onClick={() => onSearchValue(f.v)} title="Rechercher cette valeur">{f.v}</button>}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <details>
-            <summary className="lbl" style={{ cursor: 'pointer', padding: '6px 0' }}>Entrée brute</summary>
-            <pre className="codebox" style={{ color: '#B4BEC4', marginTop: 8 }}>{sel.raw}</pre>
-          </details>
+        <div className="actions">
+          <button className="btn btn-sm" type="button" onClick={onContext}><IconContext size={15} />{t.detail.showContext}</button>
+          {sel.source && <button className="btn btn-sm" type="button" onClick={onSource}><IconFilter size={15} />{t.detail.thisSource}</button>}
+          <button className="btn btn-sm" type="button" onClick={onSimilar}><IconSearch size={15} />{t.detail.similar}</button>
+          <button className="btn btn-sm" type="button" onClick={onCopy}><IconCopy size={15} />{t.detail.copy}</button>
         </div>
-      </aside>
+
+        {g && g.count > 1 && (
+          <div className="groupnote">
+            {t.detail.occurrences(fmtNum(g.count), g.first !== null ? fmtFull(g.first, sel.timeOnly) : null, g.last !== null ? fmtFull(g.last, sel.timeOnly) : null)}
+          </div>
+        )}
+
+        <EntryDiagnosis entry={sel} rules={rules} />
+
+        {winMeta.length > 0 && (
+          <div className="section">
+            <span className="lbl">{t.detail.win.title}</span>
+            <div>{winMeta.map(([k, v]) => <KvRow key={k} k={k} v={v} />)}</div>
+          </div>
+        )}
+
+        {winData.length > 0 && (
+          <div className="section">
+            <div className="section-head"><span className="lbl">{t.detail.win.data}</span><span style={{ fontSize: 12, color: 'var(--text-3)' }}>{t.detail.fieldsHint}</span></div>
+            <div>{winData.map(([k, v]) => <KvRow key={k} k={k} v={v} onSearch={onSearchValue} />)}</div>
+          </div>
+        )}
+
+        {sel.extra.length > 0 && (
+          <div className="section">
+            <span className="lbl">{t.detail.stack}</span>
+            <pre className="codebox" style={{ color: 'var(--stack)' }}>{sel.extra.join('\n')}</pre>
+          </div>
+        )}
+
+        {fields.length > 0 && (
+          <div className="section">
+            <div className="section-head"><span className="lbl">{t.detail.fields}</span><span style={{ fontSize: 12, color: 'var(--text-3)' }}>{t.detail.fieldsHint}</span></div>
+            <div>{fields.map((f, i) => <KvRow key={i} k={f.k} v={f.v} kind={f.kind} depth={f.depth} onSearch={onSearchValue} />)}</div>
+          </div>
+        )}
+
+        <details>
+          <summary className="lbl">{t.detail.raw}</summary>
+          <pre className="codebox" style={{ marginTop: 8, color: 'var(--text-2)' }}>{prettyXml(sel.raw)}</pre>
+        </details>
+      </div>
     </>
   );
 }

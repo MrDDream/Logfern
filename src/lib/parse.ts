@@ -228,7 +228,7 @@ export function parseSyslog(line: string): ParsedLine | null {
   if (m) {
     r = {
       format: 'syslog', time: parseDate(m[2]), level: sevLevel(+m[1]), levelGuess: false, source: m[4] !== '-' ? m[4] : null, msg: '',
-      fields: { 'hôte': m[3], application: m[4], pid: m[5], msgid: m[6], 'priorité': +m[1] },
+      fields: { host: m[3], app: m[4], pid: m[5], msgid: m[6], priority: +m[1] },
     };
     syslogMsg(r, m[8]);
     return r;
@@ -237,7 +237,7 @@ export function parseSyslog(line: string): ParsedLine | null {
   if (m) {
     r = {
       format: 'syslog', time: parseDate(m[2]), level: m[1] ? sevLevel(+m[1]) : null, levelGuess: false, source: m[4], msg: '',
-      fields: { 'hôte': m[3], application: m[4] },
+      fields: { host: m[3], app: m[4] },
     };
     if (m[5]) r.fields!.pid = m[5];
     syslogMsg(r, m[6]);
@@ -245,7 +245,7 @@ export function parseSyslog(line: string): ParsedLine | null {
   }
   m = line.match(RE_JISO);
   if (m && !normLevel(m[2])) {
-    r = { format: 'syslog', time: parseDate(m[1]), level: null, levelGuess: false, source: m[3], msg: '', fields: { 'hôte': m[2], application: m[3] } };
+    r = { format: 'syslog', time: parseDate(m[1]), level: null, levelGuess: false, source: m[3], msg: '', fields: { host: m[2], app: m[3] } };
     if (m[4]) r.fields!.pid = m[4];
     syslogMsg(r, m[5]);
     return r;
@@ -258,17 +258,17 @@ export function parseAccess(line: string): ParsedLine | null {
   if (!m) return null;
   const st = +m[9];
   const f: Fields = { ip: m[1] };
-  if (m[3] !== '-') f['utilisateur'] = m[3];
+  if (m[3] !== '-') f.user = m[3];
   if (m[5]) {
-    f['méthode'] = m[5];
-    f['chemin'] = m[6];
-    if (m[7]) f['protocole'] = m[7];
-  } else f['requête'] = m[8];
-  f['statut'] = st;
-  f['octets'] = m[10] !== '-' ? +m[10] : 0;
-  if (m[11] && m[11] !== '-') f['référent'] = m[11];
-  if (m[12]) f['agent'] = m[12];
-  if (m[13] && m[13].trim()) f['suite'] = m[13].trim();
+    f.method = m[5];
+    f.path = m[6];
+    if (m[7]) f.protocol = m[7];
+  } else f.request = m[8];
+  f.status = st;
+  f.bytes = m[10] !== '-' ? +m[10] : 0;
+  if (m[11] && m[11] !== '-') f.referrer = m[11];
+  if (m[12]) f.agent = m[12];
+  if (m[13] && m[13].trim()) f.rest = m[13].trim();
   return {
     format: 'access', time: parseDate(m[4]), level: st >= 500 ? 'error' : st >= 400 ? 'warn' : 'info', levelGuess: true,
     source: m[1], msg: (m[5] ? m[5] + ' ' + m[6] : m[8] || '') + ' → ' + st, fields: f,
@@ -370,36 +370,62 @@ function isContinuation(line: string): boolean {
   return /^\s+\S/.test(line) || /^(at |Caused by|\.\.\. \d+ more|Traceback \(|[\w.$]+(?:Exception|Error)(?::|$))/.test(line);
 }
 
-/** Analyse un fichier texte complet, ligne par ligne. */
-export function parseAll(text: string): ParseResult {
-  let lines = text.split(/\r?\n/);
-  let truncated = false;
-  if (lines.length > MAX_LINES) { lines = lines.slice(0, MAX_LINES); truncated = true; }
+/** Accumulateur ligne à ligne : gère les lignes de suite et l'en-tête IIS `#Fields:`. */
+function lineAccumulator() {
   const recs: ParsedLine[] = [];
   let prev: ParsedLine | null = null;
   let w3c: string[] | null = null;
+  return {
+    recs,
+    push(line: string, i: number) {
+      if (!line || !line.trim()) return;
+      if (line.length > 20000) line = line.slice(0, 20000) + '…';
+      if (line.charAt(0) === '#') {
+        const fm = line.match(/^#Fields:\s*(.*)$/);
+        if (fm) { w3c = fm[1].trim().split(/\s+/); return; }
+        if (w3c || /^#(Software|Version|Date|Remark):/.test(line)) return;
+      }
+      const p = w3c ? parseW3C(line, w3c) || parseLine(line) : parseLine(line);
+      if (prev && p.format === 'text' && p.time === null && !p.level && isContinuation(line)) {
+        prev.extra!.push(line);
+        prev.raw += '\n' + line;
+        return;
+      }
+      p.n = i + 1;
+      p.raw = line;
+      p.extra = [];
+      recs.push(p);
+      prev = p;
+    },
+  };
+}
+
+function splitLines(text: string): { lines: string[]; truncated: boolean } {
+  const lines = text.split(/\r?\n/);
+  return lines.length > MAX_LINES ? { lines: lines.slice(0, MAX_LINES), truncated: true } : { lines, truncated: false };
+}
+
+/** Analyse un fichier texte complet, ligne par ligne. */
+export function parseAll(text: string): ParseResult {
+  const { lines, truncated } = splitLines(text);
+  const acc = lineAccumulator();
+  for (let i = 0; i < lines.length; i++) acc.push(lines[i], i);
+  return buildResult(acc.recs, truncated);
+}
+
+/** Variante par lots : rend la main au navigateur et signale l'avancement (0 → 1). */
+export async function parseAllAsync(text: string, onProgress: (pct: number) => void, batch = 20000): Promise<ParseResult> {
+  const { lines, truncated } = splitLines(text);
+  const acc = lineAccumulator();
   for (let i = 0; i < lines.length; i++) {
-    let line = lines[i];
-    if (!line || !line.trim()) continue;
-    if (line.length > 20000) line = line.slice(0, 20000) + '…';
-    if (line.charAt(0) === '#') {
-      const fm = line.match(/^#Fields:\s*(.*)$/);
-      if (fm) { w3c = fm[1].trim().split(/\s+/); continue; }
-      if (w3c || /^#(Software|Version|Date|Remark):/.test(line)) continue;
+    acc.push(lines[i], i);
+    if (i % batch === batch - 1) {
+      onProgress(i / lines.length);
+      await new Promise((r) => setTimeout(r, 0));
     }
-    const p = w3c ? parseW3C(line, w3c) || parseLine(line) : parseLine(line);
-    if (prev && p.format === 'text' && p.time === null && !p.level && isContinuation(line)) {
-      prev.extra!.push(line);
-      prev.raw += '\n' + line;
-      continue;
-    }
-    p.n = i + 1;
-    p.raw = line;
-    p.extra = [];
-    recs.push(p);
-    prev = p;
   }
-  return buildResult(recs, truncated);
+  onProgress(1);
+  return buildResult(acc.recs, truncated);
 }
 
 /** Normalise une liste d'enregistrements et calcule les statistiques globales. */
@@ -486,5 +512,5 @@ export function flatten(v: unknown, key: string | null, depth: number, out: Flat
   const kind: ValueKind = v === null ? 'null' : typeof v === 'number' ? 'num' : typeof v === 'boolean' ? 'bool' : 'str';
   let str = v === null ? 'null' : String(v);
   if (str.length > 3000) str = str.slice(0, 3000) + '…';
-  out.push({ k: key === null ? 'valeur' : key, v: str, kind, depth });
+  out.push({ k: key === null ? 'value' : key, v: str, kind, depth });
 }

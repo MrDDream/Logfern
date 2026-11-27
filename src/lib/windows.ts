@@ -5,28 +5,11 @@
 // d'où l'usage volontaire de `any` dans cette partie.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import type { Fields, Level, ParsedLine } from './types';
+import type { Fields, FileKind, Level, ParsedLine, WinInfo } from './types';
 import { parseDate, parseJson } from './parse';
+import { winMessage } from './winEvents';
 
 const WIN_LEVEL: Record<number, Level> = { 0: 'info', 1: 'fatal', 2: 'error', 3: 'warn', 4: 'info', 5: 'debug' };
-
-const WIN_EVENTS: Record<string, string> = {
-  '41': 'Redémarrage sans arrêt propre (Kernel-Power)', '1000': 'Plantage d’application', '1001': 'Rapport d’erreurs Windows',
-  '1074': 'Arrêt ou redémarrage demandé', '1102': 'Journal d’audit effacé', '4104': 'Bloc de script PowerShell exécuté',
-  '4624': 'Ouverture de session réussie', '4625': 'Échec d’ouverture de session', '4634': 'Fermeture de session',
-  '4647': 'Déconnexion demandée par l’utilisateur', '4648': 'Ouverture de session avec identifiants explicites',
-  '4672': 'Privilèges spéciaux attribués', '4688': 'Nouveau processus créé', '4697': 'Service installé',
-  '4719': 'Stratégie d’audit modifiée', '4720': 'Compte utilisateur créé', '4722': 'Compte utilisateur activé',
-  '4723': 'Changement de mot de passe tenté', '4724': 'Réinitialisation de mot de passe tentée', '4725': 'Compte utilisateur désactivé',
-  '4726': 'Compte utilisateur supprimé', '4728': 'Membre ajouté à un groupe global', '4732': 'Membre ajouté à un groupe local',
-  '4738': 'Compte utilisateur modifié', '4740': 'Compte utilisateur verrouillé', '4768': 'Ticket Kerberos (TGT) demandé',
-  '4769': 'Ticket de service Kerberos demandé', '4771': 'Échec de pré-authentification Kerberos', '4776': 'Validation d’identifiants (NTLM)',
-  '4798': 'Groupes locaux d’un utilisateur énumérés', '5140': 'Partage réseau consulté', '6005': 'Service du journal des événements démarré',
-  '6006': 'Service du journal des événements arrêté', '6008': 'Arrêt précédent inattendu', '7031': 'Service arrêté de façon inattendue',
-  '7034': 'Service planté', '7036': 'Changement d’état d’un service', '7040': 'Type de démarrage d’un service modifié', '7045': 'Nouveau service installé',
-};
-
-const DATA_HINTS = ['TargetUserName', 'SubjectUserName', 'IpAddress', 'WorkstationName', 'LogonType', 'Status', 'FailureReason', 'NewProcessName', 'CommandLine', 'ServiceName', 'ImagePath', 'param1', 'param2', 'AppName', 'Application', 'ProcessName', 'TargetDomainName'];
 
 const stripAccents = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '');
 
@@ -45,40 +28,6 @@ function winLevel(lvl: unknown, keywords: unknown, text: unknown): Level | null 
   if (/^0x8010/.test(k)) return 'warn'; // mot-clé « Échec de l'audit »
   if (lvl !== undefined && lvl !== null && lvl !== '' && WIN_LEVEL[+(lvl as number)]) return WIN_LEVEL[+(lvl as number)];
   return null;
-}
-
-/** Libellé lisible d'un ID d'événement, seulement quand le fournisseur correspond. */
-function winLabel(id: unknown, prov: unknown): string {
-  const p = String(prov || '').toLowerCase();
-  const k = String(id);
-  let ok = false;
-  if (/security-auditing/.test(p) && /^[45]\d{3}$/.test(k)) ok = true;
-  else if (/eventlog/.test(p) && /^(1102|6005|6006|6008)$/.test(k)) ok = true;
-  else if (/service control manager/.test(p) && /^70\d\d$/.test(k)) ok = true;
-  else if (/kernel-power/.test(p) && k === '41') ok = true;
-  else if (/user32/.test(p) && k === '1074') ok = true;
-  else if (/application error/.test(p) && k === '1000') ok = true;
-  else if (/windows error reporting/.test(p) && k === '1001') ok = true;
-  else if (/powershell/.test(p) && k === '4104') ok = true;
-  return ok ? WIN_EVENTS[k] || '' : '';
-}
-
-function winSummary(id: unknown, data: Fields | null, rendered: unknown, prov: unknown): string {
-  const label = winLabel(id, prov);
-  if (rendered) {
-    const first = String(rendered).split(/\r?\n/)[0].trim();
-    return (id !== undefined && id !== null && id !== '' ? 'ID ' + id + ' · ' : '') + first;
-  }
-  const parts: string[] = [];
-  const keys = data ? Object.keys(data) : [];
-  DATA_HINTS.forEach((k) => {
-    if (data && data[k] !== undefined && data[k] !== '' && data[k] !== '-' && parts.length < 4) parts.push(k + '=' + data[k]);
-  });
-  for (let i = 0; i < keys.length && parts.length < 3; i++) {
-    const v = data![keys[i]];
-    if (DATA_HINTS.indexOf(keys[i]) < 0 && v !== '' && v !== null && v !== undefined && typeof v !== 'object' && String(v).length < 120) parts.push(keys[i] + '=' + v);
-  }
-  return 'ID ' + id + (label ? ' · ' + label : '') + (parts.length ? ' — ' + parts.join(' · ') : '');
 }
 
 // ---------- Décodeur binaire .evtx (BinXML) ----------
@@ -177,7 +126,7 @@ class EvtxChunk {
       if (base === 0x0b) { const pl = dv.getUint16(pos + 1, true); pos += 3 + pl * 2; continue; }
       if (base === 0x0d || base === 0x0e) { out.push({ t: 'sub', i: dv.getUint16(pos + 1, true), opt: base === 0x0e }); pos += 4; continue; }
       if (base === 0x0c) { const ti = this.template(pos); out.push(...ti.nodes); pos = ti.pos; continue; }
-      throw new Error('Jeton BinXML inconnu 0x' + hex(tok, 2) + ' à ' + pos);
+      throw new Error('unknown BinXML token 0x' + hex(tok, 2) + ' at ' + pos);
     }
     return { nodes: out, pos };
   }
@@ -212,7 +161,7 @@ class EvtxChunk {
     }
     const cnt = dv.getUint32(pos, true);
     pos += 4;
-    if (cnt > 4096) throw new Error('Substitutions invalides');
+    if (cnt > 4096) throw new Error('invalid substitutions');
     const decl: { size: number; type: number }[] = [];
     for (let i = 0; i < cnt; i++) { decl.push({ size: dv.getUint16(pos, true), type: dv.getUint8(pos + 2) }); pos += 4; }
     const vals: any[] = [];
@@ -386,15 +335,23 @@ interface WinSystem {
   Channel?: string; Computer?: string; EventRecordID?: unknown; TimeCreated?: unknown; [k: string]: unknown;
 }
 
+const asText = (v: unknown): string => (v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v));
+
 /** Un événement Windows (quelle que soit sa source) → entrée logfern. */
 function winEntry(sys: WinSystem, data: Fields | null, rendered: unknown, raw: string, recId: number | undefined): ParsedLine {
-  const fields: Fields = { 'Système': sys };
-  if (data && Object.keys(data).length) fields['Données'] = data;
-  if (rendered) fields['Message'] = rendered;
+  if (typeof sys.TimeCreated === 'number') sys.TimeCreated = new Date(sys.TimeCreated).toISOString();
+  const fields: Fields = { System: sys };
+  if (data && Object.keys(data).length) fields.EventData = data;
+  if (rendered) fields.Message = rendered;
+  const strData: Record<string, string> = {};
+  if (data) for (const k of Object.keys(data)) strData[k] = asText(data[k]);
+  const win: WinInfo = { id: asText(sys.EventID), provider: asText(sys.Provider), data: strData, system: sys };
+  const first = rendered ? String(rendered).split(/\r?\n/)[0].trim() : '';
   return {
     format: 'windows', time: sys.TimeCreated !== undefined ? parseDate(sys.TimeCreated) : null, timeOnly: false,
     level: winLevel(sys.Level, sys.Keywords, sys.LevelText), levelGuess: false, source: sys.Provider || sys.Channel || null,
-    msg: winSummary(sys.EventID, data, rendered, sys.Provider), full: rendered ? String(rendered) : null, fields, raw, n: recId,
+    msg: first ? (win.id ? 'ID ' + win.id + ' · ' : '') + first : winMessage(win, 'en'),
+    full: rendered ? String(rendered) : null, fields, raw, n: recId, win,
   };
 }
 
@@ -443,18 +400,20 @@ function firstEl(nodes: any[]): any {
   return null;
 }
 
-export interface WinParse { records: ParsedLine[]; truncated: boolean; errors?: number; kind?: string }
+export interface WinParse { records: ParsedLine[]; truncated: boolean; errors?: number; kind?: FileKind }
 
 /** Décode un fichier .evtx binaire (blocs de 64 Kio « ElfChnk »). */
-export function parseEvtx(buf: ArrayBuffer, max: number): WinParse & { errors: number } {
+export async function parseEvtx(buf: ArrayBuffer, max: number, onProgress: (pct: number) => void = () => {}): Promise<WinParse & { errors: number }> {
   const dv = new DataView(buf);
   const out: ParsedLine[] = [];
   const len = buf.byteLength;
   let errors = 0;
   const sig = String.fromCharCode(...new Uint8Array(buf, 0, 7));
-  if (sig !== 'ElfFile') throw new Error('Ce fichier n’a pas l’en-tête .evtx attendu.');
+  if (sig !== 'ElfFile') throw new Error('missing .evtx header');
   const hdrSize = dv.getUint16(40, true) || 4096;
-  for (let cb = hdrSize; cb + 512 <= len; cb += 65536) {
+  for (let cb = hdrSize, k = 0; cb + 512 <= len; cb += 65536, k++) {
+    // Rend la main au navigateur tous les 16 blocs (1 Mio) pour la barre de progression
+    if (k % 16 === 15) { onProgress(cb / len); await new Promise((r) => setTimeout(r, 0)); }
     const magic = String.fromCharCode(...new Uint8Array(buf, cb, 7));
     if (magic !== 'ElfChnk') continue;
     let chunk = new EvtxChunk(dv, cb);
@@ -480,7 +439,7 @@ export function parseEvtx(buf: ArrayBuffer, max: number): WinParse & { errors: n
         if (ev) out.push(evtxEvent(ev, recId, ft));
       } catch (e) {
         errors++;
-        out.push({ format: 'windows', time: ft, level: null, levelGuess: false, source: null, msg: 'Enregistrement ' + recId + ' illisible (' + (e as Error).message + ')', fields: null, raw: 'Enregistrement ' + recId + ' illisible', n: recId });
+        out.push({ format: 'windows', time: ft, level: null, levelGuess: false, source: null, msg: 'Unreadable record ' + recId + ' (' + (e as Error).message + ')', fields: null, raw: 'Unreadable record ' + recId, n: recId });
       }
       pos += size;
       if (out.length >= max) return { records: out, errors, truncated: true };
@@ -591,7 +550,7 @@ export function tryWindowsText(text: string, max: number): WinParse | null {
       const raw = new XMLSerializer().serializeToString(e).replace(/\s+xmlns="[^"]*"/, '');
       out.push(winEntry(sys, data, rendered, raw, sys.EventRecordID ? +(sys.EventRecordID as string) : i + 1));
     }
-    if (out.length) return { records: out, kind: 'XML Windows', truncated: evs.length > max };
+    if (out.length) return { records: out, kind: 'winxml', truncated: evs.length > max };
   }
 
   // JSON (PowerShell : Get-WinEvent | ConvertTo-Json)
@@ -623,7 +582,7 @@ export function tryWindowsText(text: string, max: number): WinParse | null {
           if (pj) { pj.raw = line; pj.n = j + 1; wout.push(pj); }
         }
       }
-      if (wout.length) return { records: wout, kind: isWin ? 'PowerShell (JSON)' : 'JSON', truncated: arr.length > max };
+      if (wout.length) return { records: wout, kind: isWin ? 'pwsh' : 'jsonArray', truncated: arr.length > max };
     }
   }
 
@@ -660,11 +619,11 @@ export function tryWindowsText(text: string, max: number): WinParse | null {
       const ce = winEntry(sysc, null, msg, rw.join(delim === '\t' ? '\t' : ' | ').replace(/\r?\n/g, ' ↵ '), r);
       const cf: Fields = {};
       fhead.forEach((h, k) => { if (rw[k] !== undefined && rw[k] !== '') cf[h || 'colonne ' + (k + 1)] = rw[k]; });
-      if (iMsg < 0 && msg) cf['Message'] = msg;
+      if (iMsg < 0 && msg) cf.Message = msg;
       ce.fields = cf;
       cout.push(ce);
     }
-    if (cout.length) return { records: cout, kind: delim === '\t' ? 'Export TXT Windows' : 'Export CSV Windows', truncated: rows.length > max + 1 };
+    if (cout.length) return { records: cout, kind: delim === '\t' ? 'wintxt' : 'wincsv', truncated: rows.length > max + 1 };
   }
   return null;
 }

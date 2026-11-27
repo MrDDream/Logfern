@@ -2,7 +2,22 @@
   "name": "logfern",
   "private": true,
   "version": "0.1.0",
-  "description": "Lecteur de logs 100 % local dans le navigateur",
+  "description": "Log viewer that runs entirely in the browser: format detection, filters, timeline, Windows .evtx and diagnosis of common errors.",
+  "homepage": "https://mrddream.github.io/Logfern/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/MrDDream/Logfern.git"
+  },
+  "keywords": [
+    "logs",
+    "log-viewer",
+    "evtx",
+    "syslog",
+    "windows-event-log",
+    "diagnostics",
+    "react",
+    "vite"
+  ],
   "type": "module",
   "scripts": {
     "dev": "vite",

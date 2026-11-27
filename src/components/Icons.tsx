@@ -35,3 +35,10 @@ export const IconClock = icon(<><circle cx="12" cy="12" r="9" /><path d="M12 7v5
 export const IconFilter = icon(<path d="M4 5h16l-6 7v6l-4 2v-8z" />);
 export const IconUp = icon(<path d="m6 15 6-6 6 6" />);
 export const IconDown = icon(<path d="m6 9 6 6 6-6" />);
+export const IconSun = icon(<><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></>);
+export const IconMoon = icon(<path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z" />);
+export const IconSliders = icon(<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4" />);
+export const IconStethoscope = icon(<><path d="M5 3v6a5 5 0 0 0 10 0V3" /><path d="M10 14v2a5 5 0 0 0 10 0v-2" /><circle cx="20" cy="12" r="2" /></>);
+export const IconExternal = icon(<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />);
+export const IconChevron = icon(<path d="m9 6 6 6-6 6" />);
+export const IconShield = icon(<path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z" />);

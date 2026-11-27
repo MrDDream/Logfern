@@ -14,6 +14,8 @@ export interface Filters {
   range: [number, number] | null;
   group: boolean;
   newest: boolean;
+  /** Entrées d'un problème détecté par le diagnostic (null = pas de filtre). */
+  issue: Set<number> | null;
 }
 
 export interface GroupInfo { e: LogEntry; count: number; first: number | null; last: number | null }
@@ -49,7 +51,8 @@ export function computeView(entries: LogEntry[], tMin: number, tMax: number, f: 
   const srcQ = f.source.trim().toLowerCase();
   for (const e of entries) {
     if (srcQ && (!e.source || e.source.toLowerCase().indexOf(srcQ) < 0)) continue;
-    if (re && !re.test(e.raw)) continue;
+    if (f.issue && !f.issue.has(e.id)) continue;
+    if (re && !re.test(e.raw) && !re.test(e.msg)) continue;
     const inRange = !f.range || (e.time !== null && e.time >= f.range[0] && e.time < f.range[1]);
     if (inRange) counts[e.lv]++;
     if (!f.levels[e.lv]) continue;

@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { groupKey, highlight, normLevel, parseAll, parseDate, parseLine } from './parse';
+import { groupKey, highlight, normLevel, parseAll, parseAllAsync, parseDate, parseLine } from './parse';
 import { tryWindowsText } from './windows';
 import { makeSample } from './samples';
 import { computeView, ALL_LEVELS } from './view';
+import { diagnose, diagnoseAll, searchableMessage } from './diagnose';
+import { winMessage } from './winEvents';
+import type { LogEntry } from './types';
 
 describe('normLevel', () => {
   it('reconnaît les libellés et les niveaux numériques pino', () => {
@@ -94,7 +97,7 @@ describe('parseAll', () => {
 
   it('analyse tous les exemples sans erreur', () => {
     for (const kind of ['text', 'json', 'syslog', 'access'] as const) {
-      const res = parseAll(makeSample(kind).text);
+      const res = parseAll(makeSample(kind, 'en').text);
       expect(res.entries.length).toBeGreaterThan(400);
       expect(res.tMax).toBeGreaterThan(res.tMin);
     }
@@ -103,16 +106,27 @@ describe('parseAll', () => {
 
 describe('Windows', () => {
   it('reconnaît un export CSV de l’Observateur d’événements', () => {
-    const w = tryWindowsText(makeSample('windows').text, 1000);
-    expect(w).not.toBeNull();
-    expect(w!.kind).toBe('Export CSV Windows');
-    expect(w!.records.length).toBe(420);
+    for (const lang of ['en', 'fr'] as const) {
+      const w = tryWindowsText(makeSample('windows', lang).text, 1000);
+      expect(w).not.toBeNull();
+      expect(w!.kind).toBe('wincsv');
+      expect(w!.records.length).toBe(420);
+      expect(w!.records.some((r) => r.level === 'warn')).toBe(true); // échecs d'audit
+    }
+  });
+
+  it('rend les messages Windows avec un gabarit traduit', () => {
+    const win = { id: '7031', provider: 'Service Control Manager', data: { param1: 'Agent One', param2: '1', param3: '60000' }, system: {} };
+    expect(winMessage(win, 'en')).toBe('The Agent One service terminated unexpectedly. It has done this 1 time(s). Restart in 60000 ms.');
+    expect(winMessage(win, 'fr')).toContain('Le service Agent One s’est arrêté de façon inattendue');
+    // Champ manquant : libellé + champs
+    expect(winMessage({ ...win, data: { param1: 'X' } }, 'en')).toBe('Event 7031 · Service terminated unexpectedly — param1=X');
   });
 });
 
 describe('vue filtrée', () => {
-  const res = parseAll(makeSample('text').text);
-  const base = { query: '', regex: false, levels: ALL_LEVELS(), source: '', range: null, group: false, newest: false };
+  const res = parseAll(makeSample('text', 'fr').text);
+  const base = { query: '', regex: false, levels: ALL_LEVELS(), source: '', range: null, group: false, newest: false, issue: null };
 
   it('filtre par texte et par niveau', () => {
     const v = computeView(res.entries, res.tMin, res.tMax, { ...base, query: 'postgres' });
@@ -137,5 +151,43 @@ describe('vue filtrée', () => {
 describe('highlight', () => {
   it('découpe le texte autour des correspondances', () => {
     expect(highlight('abc abc', /b/gi).filter((s) => s.hit)).toHaveLength(2);
+  });
+});
+
+describe('parseAllAsync', () => {
+  it('donne le même résultat que parseAll et signale l’avancement', async () => {
+    const text = makeSample('syslog', 'en').text;
+    const steps: number[] = [];
+    const a = await parseAllAsync(text, (p) => steps.push(p), 100);
+    expect(a.entries.length).toBe(parseAll(text).entries.length);
+    expect(steps.length).toBeGreaterThan(3);
+    expect(steps[steps.length - 1]).toBe(1);
+  });
+});
+
+describe('diagnostic', () => {
+  const one = (line: string): LogEntry => parseAll(line).entries[0];
+
+  it('reconnaît des erreurs Linux, web et applicatives courantes', () => {
+    expect(diagnose(one('Nov 27 10:12:03 srv kernel: Out of memory: Killed process 1234 (java)'))[0].id).toBe('oom');
+    expect(diagnose(one('Nov 27 10:12:03 srv sshd[42]: Failed password for root from 192.0.2.1 port 5000 ssh2'))[0].id).toBe('ssh-bruteforce');
+    expect(diagnose(one('2026-11-27 10:00:00 ERROR write failed: No space left on device'))[0].id).toBe('disk-full');
+    expect(diagnose(one('2026-11-27 10:00:00 ERROR [db] Failed to connect to postgres:5432: connection refused'))[0].id).toBe('db-conn');
+    expect(diagnose(one('192.0.2.7 - - [27/Nov/2026:10:12:03 +0100] "GET /api HTTP/1.1" 502 512 "-" "curl"'))[0].id).toBe('http-5xx');
+    expect(diagnose(one('2026-11-27 10:00:00 INFO all good'))).toHaveLength(0);
+  });
+
+  it('trouve les problèmes d’un fichier entier, les plus graves d’abord', () => {
+    const issues = diagnoseAll(parseAll(makeSample('syslog', 'en').text).entries);
+    const ids = issues.map((i) => i.rule.id);
+    expect(ids).toContain('ssh-bruteforce');
+    expect(ids).toContain('port-in-use');
+    expect(issues[issues.length - 1].rule.severity).not.toBe('high');
+  });
+
+  it('nettoie le message avant une recherche web', () => {
+    const e = one('2026-11-27 10:00:00 ERROR user bob@example.com from 192.0.2.4 failed id 123456 in /home/dorian/app');
+    const q = searchableMessage(e);
+    expect(q).not.toMatch(/example\.com|192\.0\.2\.4|123456|dorian/);
   });
 });

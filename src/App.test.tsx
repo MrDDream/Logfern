@@ -2,60 +2,102 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import App from './App';
+import { PrefsProvider } from './prefs';
 
 // jsdom n'implémente pas scrollIntoView
 Element.prototype.scrollIntoView = function () {};
 
-afterEach(cleanup);
+const renderApp = () => render(<PrefsProvider><App /></PrefsProvider>);
+const rows = (c: HTMLElement) => Array.from(c.querySelectorAll('.row:not(.head)'));
+
+afterEach(() => { cleanup(); localStorage.clear(); });
 
 describe('App', () => {
-  it('ouvre un exemple, filtre, sélectionne une entrée et affiche le contexte', async () => {
-    const { container } = render(<App />);
+  it('démarre en anglais et en mode sombre, puis bascule en français et en clair', () => {
+    renderApp();
+    expect(screen.getByText(/finally readable/)).toBeTruthy();
+    expect(document.documentElement.dataset.theme).toBe('dark');
+    fireEvent.click(screen.getByRole('button', { name: 'Français' }));
     expect(screen.getByText(/enfin lisibles/)).toBeTruthy();
+    expect(document.documentElement.lang).toBe('fr');
+    fireEvent.click(screen.getByRole('button', { name: 'Passer en mode clair' }));
+    expect(document.documentElement.dataset.theme).toBe('light');
+  });
 
-    fireEvent.click(screen.getByRole('button', { name: /Log applicatif/ }));
-    await waitFor(() => expect(container.querySelectorAll('.row:not(.head)').length).toBeGreaterThan(100));
-    expect(screen.getByText('exemple-text.log')).toBeTruthy();
-
-    // Histogramme présent
+  it('ouvre un exemple, filtre par niveau, regroupe, affiche le détail et le contexte', async () => {
+    const { container } = renderApp();
+    fireEvent.click(screen.getByRole('button', { name: /Application log/ }));
+    await waitFor(() => expect(rows(container).length).toBeGreaterThan(100));
+    expect(screen.getByText('sample-text.log')).toBeTruthy();
     expect(container.querySelectorAll('.bucket').length).toBe(80);
 
-    // Ne garder que les erreurs via la statistique de la barre supérieure
-    fireEvent.click(screen.getByTitle('N’afficher que les erreurs'));
-    const rows = container.querySelectorAll('.row:not(.head)');
-    expect(rows.length).toBeGreaterThan(0);
-    expect(Array.from(rows).every((r) => r.classList.contains('r-error') || r.classList.contains('r-fatal'))).toBe(true);
+    // Puces : le premier clic n'affiche que ce niveau, le second l'ajoute, re-cliquer le retire
+    const chip = (name: RegExp) => screen.getAllByRole('button').find((b) => b.classList.contains('chip') && name.test(b.textContent || ''))!;
+    fireEvent.click(chip(/^Error/));
+    expect(rows(container).every((r) => r.classList.contains('r-error'))).toBe(true);
+    expect(chip(/^Error/).getAttribute('aria-pressed')).toBe('true');
+    expect(chip(/^Warning/).getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(chip(/^Warning/));
+    expect(rows(container).every((r) => r.classList.contains('r-error') || r.classList.contains('r-warn'))).toBe(true);
+    expect(rows(container).some((r) => r.classList.contains('r-warn'))).toBe(true);
+    fireEvent.click(chip(/^Warning/));
+    fireEvent.click(chip(/^Error/));
+    expect(rows(container).some((r) => r.classList.contains('r-info'))).toBe(true); // plus rien de sélectionné → tout
 
-    // Regroupement
-    fireEvent.click(screen.getByRole('button', { name: 'Regrouper les répétitions' }));
+    fireEvent.click(screen.getByTitle('Show errors only'));
+    fireEvent.click(screen.getByRole('button', { name: 'Group repeated messages' }));
     expect(container.querySelector('.gcount')).toBeTruthy();
 
-    // Détail puis contexte
+    // Détail, diagnostic et contexte
     fireEvent.click(container.querySelector('.row.r-error')!);
-    expect(container.querySelector('.detail')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /Voir le contexte/ }));
-    expect(screen.getByText(/entrées voisines/)).toBeTruthy();
+    expect(container.querySelector('.side')).toBeTruthy();
+    expect(screen.getAllByText('What to check').length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: /Show context/ }));
+    expect(screen.getByText(/neighbouring entries/)).toBeTruthy();
     expect(container.querySelector('.row.dim')).toBeTruthy();
 
-    // Recherche texte (différée)
-    fireEvent.click(screen.getByRole('button', { name: 'Revenir aux résultats' }));
-    fireEvent.change(screen.getByLabelText('Rechercher dans les logs'), { target: { value: 'postgres' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Back to results' }));
+    fireEvent.change(screen.getByLabelText('Search the logs'), { target: { value: 'postgres' } });
     await waitFor(() => expect(container.querySelector('.hit')).toBeTruthy());
 
-    // Fermeture
-    fireEvent.click(screen.getByRole('button', { name: 'Fermer le fichier' }));
-    expect(screen.getByText(/enfin lisibles/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Close file' }));
+    expect(screen.getByText(/finally readable/)).toBeTruthy();
+  });
+
+  it('ouvre la vue Diagnostic et filtre sur un problème', async () => {
+    const { container } = renderApp();
+    fireEvent.click(screen.getByRole('button', { name: /Syslog/ }));
+    await waitFor(() => expect(rows(container).length).toBeGreaterThan(100));
+    fireEvent.click(screen.getByTitle('Detected issues and suggested fixes'));
+    const issue = await screen.findByRole('button', { name: /SSH login attempts failing/ });
+    fireEvent.click(issue);
+    fireEvent.click(screen.getByRole('button', { name: 'Show entries' }));
+    await waitFor(() => expect(rows(container).every((r) => /sshd/.test(r.textContent || ''))).toBe(true));
+    expect(screen.getByRole('button', { name: 'Remove the issue filter' })).toBeTruthy();
+  });
+
+  it('change l’affichage des logs depuis le menu Display', async () => {
+    const { container } = renderApp();
+    fireEvent.click(screen.getByRole('button', { name: /Nginx access/ }));
+    await waitFor(() => expect(rows(container).length).toBeGreaterThan(100));
+    fireEvent.click(screen.getByRole('button', { name: 'Display settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Spacious' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Large' }));
+    expect(document.documentElement.style.getPropertyValue('--row-pad')).toBe('11px');
+    expect(document.documentElement.style.getPropertyValue('--log-size')).toBe('15px');
+    fireEvent.click(screen.getByLabelText('Line numbers'));
+    expect(container.querySelector('.list.nolines')).toBeTruthy();
   });
 
   it('lit l’exemple Windows et le texte collé', async () => {
-    const { container } = render(<App />);
-    fireEvent.click(screen.getByRole('button', { name: /Journal Windows/ }));
-    await waitFor(() => expect(screen.getByText(/Export CSV Windows/)).toBeTruthy());
-    fireEvent.click(screen.getByRole('button', { name: 'Fermer le fichier' }));
+    const { container } = renderApp();
+    fireEvent.click(screen.getByRole('button', { name: /Windows log/ }));
+    await waitFor(() => expect(screen.getByText(/Windows CSV export/)).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Close file' }));
 
-    fireEvent.click(screen.getByRole('button', { name: /Coller du texte/ }));
-    fireEvent.change(screen.getByLabelText('Lignes de log à analyser'), { target: { value: '2026-11-27 10:12:03 ERROR [db] Connexion refusée\n2026-11-27 10:12:05 INFO reprise' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Analyser' }));
-    await waitFor(() => expect(container.querySelectorAll('.row:not(.head)').length).toBe(2));
+    fireEvent.click(screen.getByRole('button', { name: /Paste text/ }));
+    fireEvent.change(screen.getByLabelText('Log lines to analyse'), { target: { value: '2026-11-27 10:12:03 ERROR [db] Connection refused\n2026-11-27 10:12:05 INFO back' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Analyse' }));
+    await waitFor(() => expect(rows(container).length).toBe(2));
   });
 });
