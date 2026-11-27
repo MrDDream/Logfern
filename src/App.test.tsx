@@ -60,7 +60,7 @@ describe('App', () => {
     fireEvent.change(screen.getByLabelText('Search the logs'), { target: { value: 'postgres' } });
     await waitFor(() => expect(container.querySelector('.hit')).toBeTruthy());
 
-    fireEvent.click(screen.getByRole('button', { name: 'Close file' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close sample-text.log' }));
     expect(screen.getByText(/finally readable/)).toBeTruthy();
   });
 
@@ -89,11 +89,41 @@ describe('App', () => {
     expect(container.querySelector('.list.nolines')).toBeTruthy();
   });
 
+  it('ouvre plusieurs fichiers en onglets et garde l’état de chacun', async () => {
+    const { container } = renderApp();
+    const visibleRows = () => rows(container).filter((r) => !r.closest('.tabpane[hidden]'));
+    const file = (name: string, text: string) => new File([text], name, { type: 'text/plain' });
+    const input = container.querySelector('input[type=file]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [
+      file('a.log', '2026-11-27 10:00:00 ERROR boom\n2026-11-27 10:00:01 INFO ok'),
+      file('b.log', '2026-11-27 11:00:00 WARN slow\n2026-11-27 11:00:01 INFO ok\n2026-11-27 11:00:02 INFO ok'),
+    ] } });
+    await waitFor(() => expect(screen.getAllByRole('tab')).toHaveLength(2));
+    expect(screen.getByRole('tab', { selected: true }).textContent).toMatch(/b\.log/);
+    expect(visibleRows()).toHaveLength(3);
+
+    // Filtre dans b.log, passage à a.log puis retour : le filtre de b.log est conservé
+    const chip = (name: RegExp) => Array.from(container.querySelectorAll('.tabpane:not([hidden]) .chip')).find((b) => name.test(b.textContent || ''))!;
+    fireEvent.click(chip(/^Warning/));
+    expect(visibleRows()).toHaveLength(1);
+    fireEvent.click(screen.getByRole('tab', { name: /a\.log/ }));
+    expect(visibleRows()).toHaveLength(2);
+    fireEvent.click(screen.getByRole('tab', { name: /b\.log/ }));
+    expect(visibleRows()).toHaveLength(1);
+
+    // Fermer l'onglet actif bascule sur le voisin ; fermer le dernier revient à l'accueil
+    fireEvent.click(screen.getByRole('button', { name: 'Close b.log' }));
+    expect(screen.getAllByRole('tab')).toHaveLength(1);
+    expect(visibleRows()).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Close a.log' }));
+    expect(screen.getByText(/finally readable/)).toBeTruthy();
+  });
+
   it('lit l’exemple Windows et le texte collé', async () => {
     const { container } = renderApp();
     fireEvent.click(screen.getByRole('button', { name: /Windows log/ }));
-    await waitFor(() => expect(screen.getByText(/Windows CSV export/)).toBeTruthy());
-    fireEvent.click(screen.getByRole('button', { name: 'Close file' }));
+    await waitFor(() => expect(screen.getByRole('tab', { selected: true }).textContent).toMatch(/Windows CSV export/));
+    fireEvent.click(screen.getByRole('button', { name: 'Close sample-windows.csv' }));
 
     fireEvent.click(screen.getByRole('button', { name: /Paste text/ }));
     fireEvent.change(screen.getByLabelText('Log lines to analyse'), { target: { value: '2026-11-27 10:12:03 ERROR [db] Connection refused\n2026-11-27 10:12:05 INFO back' } });

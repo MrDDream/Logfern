@@ -6,6 +6,7 @@ import { usePrefs } from './prefs';
 import { EmptyState } from './components/EmptyState';
 import { IconDownload } from './components/Icons';
 import { Viewer } from './components/Viewer';
+import { Tabs, type Tab } from './components/Tabs';
 import { LoadError, loadFile, loadText, type LoadedData, type Progress, type ProgressStep } from './lib/load';
 import { fmtSize } from './lib/format';
 import { makeSample, type SampleKind } from './lib/samples';
@@ -27,8 +28,13 @@ function stepText(s: ProgressStep, t: Dict): string {
 
 export default function App() {
   const { prefs, t } = usePrefs();
-  const [data, setData] = useState<LoadedData | null>(null);
-  const [version, setVersion] = useState(0);
+  // Fichiers ouverts, un onglet chacun ; `keys` évite de rouvrir deux fois le même fichier
+  const [tabs, setTabs] = useState<(Tab & { key: string })[]>([]);
+  const [activeId, setActiveId] = useState(0);
+  const nextId = useRef(1);
+  const data = tabs.find((x) => x.id === activeId)?.data ?? null;
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
   const [step, setStep] = useState<ProgressStep | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [dragging, setDragging] = useState(false);
@@ -44,33 +50,49 @@ export default function App() {
     setStep(s);
   };
 
-  const run = async (job: (p: Progress) => Promise<LoadedData>) => {
+  /** Charge une série de fichiers l'un après l'autre ; chacun ouvre un onglet. */
+  const run = async (jobs: { key: string; load: (p: Progress) => Promise<LoadedData> }[]) => {
     if (busy.current) return;
     busy.current = true;
     setError(null);
-    lastPct.current = -1;
     try {
-      const d = await job(progress);
-      setData(d);
-      setVersion((v) => v + 1); // remet à zéro les filtres du lecteur
-    } catch (e) {
-      setError(e);
+      for (const job of jobs) {
+        const existing = tabsRef.current.find((x) => x.key === job.key);
+        if (existing) { setActiveId(existing.id); continue; }
+        lastPct.current = -1;
+        try {
+          const d = await job.load(progress);
+          const id = nextId.current++;
+          tabsRef.current = [...tabsRef.current, { id, key: job.key, data: d }];
+          setTabs(tabsRef.current);
+          setActiveId(id);
+        } catch (e) {
+          setError(e);
+        }
+      }
     } finally {
       busy.current = false;
       setStep(null);
     }
   };
-
-  const openFile = (file: File) => run((p) => loadFile(file, p));
-  const openText = (text: string, name: string) => run((p) => loadText(text, name, text.length, p));
+  const openFiles = (files: File[]) => run(files.map((f) => ({ key: f.name + '|' + f.size + '|' + f.lastModified, load: (p: Progress) => loadFile(f, p) })));
+  const openText = (text: string, name: string) => run([{ key: 'text|' + nextId.current + '|' + Date.now(), load: (p) => loadText(text, name, text.length, p) }]);
+  const closeTab = (id: number) => {
+    const i = tabs.findIndex((x) => x.id === id);
+    const rest = tabs.filter((x) => x.id !== id);
+    tabsRef.current = rest;
+    setTabs(rest);
+    if (id === activeId && rest.length) setActiveId(rest[Math.min(i, rest.length - 1)].id);
+    if (!rest.length) setError(null);
+  };
   const openSample = (kind: SampleKind) => {
     const s = makeSample(kind, prefs.lang);
     openText(s.text, s.name);
   };
 
   // Glisser-déposer sur toute la fenêtre
-  const openFileRef = useRef(openFile);
-  openFileRef.current = openFile;
+  const openFilesRef = useRef(openFiles);
+  openFilesRef.current = openFiles;
   useEffect(() => {
     const hasFiles = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files');
     const onEnter = (e: DragEvent) => {
@@ -89,8 +111,8 @@ export default function App() {
       e.preventDefault();
       dragDepth.current = 0;
       setDragging(false);
-      const file = e.dataTransfer?.files?.[0];
-      if (file) openFileRef.current(file);
+      const files = Array.from(e.dataTransfer?.files ?? []);
+      if (files.length) openFilesRef.current(files);
     };
     window.addEventListener('dragenter', onEnter);
     window.addEventListener('dragover', onOver);
@@ -116,9 +138,13 @@ export default function App() {
 
   return (
     <div className={data ? 'app app-viewer' : 'app'}>
-      {data
-        ? <Viewer key={version} data={data} onOpenFile={openFile} onClose={() => { setData(null); setError(null); }} />
-        : <EmptyState error={error ? errorText(error, t) : null} onFile={openFile} onText={openText} onSample={openSample} />}
+      {tabs.map((tab) => (
+        <div key={tab.id} className="tabpane" hidden={tab.id !== activeId}>
+          <Viewer data={tab.data} active={tab.id === activeId}
+            tabBar={<Tabs tabs={tabs} activeId={activeId} onSelect={setActiveId} onClose={closeTab} onOpen={openFiles} />} />
+        </div>
+      ))}
+      {!data && <EmptyState error={error ? errorText(error, t) : null} onFiles={openFiles} onText={openText} onSample={openSample} />}
 
       {data && !!error && <div className="toast" role="alert">{errorText(error, t)}</div>}
 

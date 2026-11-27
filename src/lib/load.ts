@@ -92,6 +92,11 @@ export async function loadFile(file: File, progress: Progress): Promise<LoadedDa
   const gz = /\.gz$/i.test(file.name) && typeof DecompressionStream !== 'undefined';
   let buf: ArrayBuffer;
   try {
+    if (typeof file.stream !== 'function' || typeof TransformStream === 'undefined') {
+      // Navigateur sans flux : lecture d'un bloc (progression via FileReader)
+      buf = await readWithFileReader(file, step);
+      return loadBuffer(buf, file.name.replace(/\.gz$/i, ''), file.size, progress);
+    }
     // Lecture en flux pour suivre les octets lus (avant décompression éventuelle)
     let read = 0;
     const counter = new TransformStream<Uint8Array, Uint8Array>({
@@ -104,4 +109,14 @@ export async function loadFile(file: File, progress: Progress): Promise<LoadedDa
     throw new LoadError('unreadable', file.name);
   }
   return loadBuffer(buf, file.name.replace(/\.gz$/i, ''), file.size, progress);
+}
+
+function readWithFileReader(file: File, step: (pct: number | null) => void): Promise<ArrayBuffer> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onprogress = (e) => step(e.lengthComputable ? e.loaded / e.total : null);
+    r.onload = () => resolve(r.result as ArrayBuffer);
+    r.onerror = () => reject(r.error);
+    r.readAsArrayBuffer(file);
+  });
 }

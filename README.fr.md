@@ -34,6 +34,7 @@ le drapeau en haut à droite.
 - **Voir l’essentiel** : regroupement des messages qui ne diffèrent que par des nombres, identifiants ou valeurs hexadécimales, avec leur nombre et leur période.
 - **Remonter le fil** : affichage des lignes autour d’une entrée, filtres ignorés, lignes non correspondantes grisées.
 - **Confortable à lire** : thèmes sombre et clair, espacement, taille du texte et police réglables, numéros de ligne optionnels, panneau de détail redimensionnable, navigation au clavier.
+- **Plusieurs fichiers à la fois** : ouvrez ou déposez plusieurs fichiers ; chacun a son onglet, avec ses propres filtres et sa sélection.
 - **Gros fichiers** : jusqu’à 250 000 entrées, avec une barre de progression pendant la lecture et l’analyse.
 - **Confidentiel par conception** : pas de serveur, pas de compte, pas de pistage, polices embarquées. Les liens de recherche ne s’ouvrent qu’au clic, et la requête est nettoyée des données personnelles (IP, e-mails, identifiants, chemins utilisateur).
 

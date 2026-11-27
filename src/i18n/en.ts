@@ -70,6 +70,12 @@ export const en = {
     evtxErrors: (n: string, count: number) => plural(n, count, 'event', 'events') + ' could not be decoded (damaged area in the file).',
   },
 
+  tabs: {
+    aria: 'Open files',
+    open: 'Open more files',
+    close: (name: string) => 'Close ' + name,
+  },
+
   viewer: {
     entries: (n: string, count: number) => plural(n, count, 'entry', 'entries'),
     errors: (n: string, count: number) => plural(n, count, 'error', 'errors'),

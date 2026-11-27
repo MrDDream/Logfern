@@ -38,6 +38,7 @@ draws a timeline you can select, and explains the errors it recognises with conc
 - **See what matters** — group messages that only differ by numbers, IDs or hex values, with their count and time span.
 - **Follow the thread** — jump to the lines around an entry, filters ignored, non-matching lines dimmed.
 - **Comfortable to read** — dark and light themes, adjustable spacing, text size and log font, optional line numbers, resizable details panel, keyboard navigation.
+- **Several files at once** — open or drop multiple files; each one gets its own tab with its own filters and selection.
 - **Big files** — up to 250,000 entries, with a progress bar while reading and parsing.
 - **Private by design** — no server, no account, no tracking, fonts bundled locally. Search links open only when you click them, with personal data (IPs, e-mails, IDs, user paths) stripped from the query.
 

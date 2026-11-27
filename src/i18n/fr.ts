@@ -67,6 +67,12 @@ export const fr: Dict = {
     evtxErrors: (n, count) => plural(n, count, 'événement n’a', 'événements n’ont') + ' pas pu être décodé' + (count > 1 ? 's' : '') + ' (zone du fichier endommagée).',
   },
 
+  tabs: {
+    aria: 'Fichiers ouverts',
+    open: 'Ouvrir d’autres fichiers',
+    close: (name) => 'Fermer ' + name,
+  },
+
   viewer: {
     entries: (n, count) => plural(n, count, 'entrée', 'entrées'),
     errors: (n, count) => plural(n, count, 'erreur', 'erreurs'),

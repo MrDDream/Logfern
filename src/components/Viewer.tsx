@@ -1,6 +1,6 @@
 // Lecteur : barre supérieure, recherche et filtres, histogramme, liste, panneau latéral (détail ou diagnostic).
 
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type PointerEvent as RPointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from 'react';
 import { usePrefs } from '../prefs';
 import { Brand } from './Brand';
 import { DetailPanel } from './DetailPanel';
@@ -9,21 +9,23 @@ import { DisplaySettings } from './DisplaySettings';
 import { Histogram } from './Histogram';
 import { TopControls } from './TopControls';
 import {
-  IconClock, IconClose, IconContext, IconCopy, IconDownload, IconFolder, IconGroup, IconNewest, IconSearch, IconSearchEmpty, IconSource, IconStethoscope, IconWrap,
+  IconClock, IconClose, IconContext, IconCopy, IconDownload, IconGroup, IconNewest, IconSearch, IconSearchEmpty, IconSource, IconStethoscope, IconWrap,
 } from './Icons';
 import type { LoadedData, Notice } from '../lib/load';
 import { highlight } from '../lib/parse';
 import { displayMsg } from '../lib/display';
 import { diagnose, diagnoseAll, type Issue } from '../lib/diagnose';
-import { escapeRe, fmtAxis, fmtClock, fmtClockD, fmtDuration, fmtFull, fmtNum, fmtSize } from '../lib/format';
+import { escapeRe, fmtAxis, fmtClock, fmtClockD, fmtDuration, fmtFull, fmtNum } from '../lib/format';
 import { ALL_LEVELS, computeView, HIST_N } from '../lib/view';
-import { LEVELS, LV_SHORT, PAGE, type Format, type LevelKey } from '../lib/types';
+import { LEVELS, LV_SHORT, PAGE, type LevelKey } from '../lib/types';
 import type { Dict } from '../i18n/en';
 
 interface Props {
   data: LoadedData;
-  onOpenFile: (file: File) => void;
-  onClose: () => void;
+  /** Faux pour les onglets en arrière-plan : ils gardent leur état mais ignorent le clavier. */
+  active: boolean;
+  /** Barre d'onglets affichée dans la barre supérieure. */
+  tabBar: ReactNode;
 }
 
 // ---------- Préférences mémorisées propres au lecteur ----------
@@ -59,7 +61,7 @@ function noticeText(n: Notice, t: Dict): string {
 
 interface Pill { key: string; label: string; value: string; aria: string; clear: () => void }
 
-export function Viewer({ data, onOpenFile, onClose }: Props) {
+export function Viewer({ data, active, tabBar }: Props) {
   const { prefs: ui, t } = usePrefs();
   const L = ui.lang;
   const V = t.viewer;
@@ -237,6 +239,7 @@ export function Viewer({ data, onOpenFile, onClose }: Props) {
   // Raccourcis clavier globaux (gestionnaire relu à chaque rendu via une ref)
   const keyHandler = useRef<(e: KeyboardEvent) => void>(() => {});
   keyHandler.current = (e: KeyboardEvent) => {
+    if (!active) return;
     const target = e.target as HTMLElement | null;
     const tag = (target?.tagName || '').toLowerCase();
     const typing = tag === 'input' || tag === 'textarea' || tag === 'select';
@@ -273,12 +276,6 @@ export function Viewer({ data, onOpenFile, onClose }: Props) {
 
   // ---------- Textes dérivés ----------
 
-  const fmtKeys = (Object.keys(data.fmt) as Format[]).sort((a, b) => (data.fmt[b] || 0) - (data.fmt[a] || 0));
-  const dom = fmtKeys[0];
-  const domPct = Math.round(((data.fmt[dom] || 0) / total) * 100);
-  const fmtText = data.kind ? t.kinds[data.kind] : domPct >= 85
-    ? t.formats[dom]
-    : t.mixed + fmtKeys.slice(0, 3).map((k) => t.formats[k] + ' ' + Math.round(((data.fmt[k] || 0) / total) * 100) + ' %').join(', ');
   const multiDay = span > 0 && (span > 86400000 || new Date(data.tMin).getDate() !== new Date(data.tMax).getDate());
   const nErr = (data.lvTotals.error || 0) + (data.lvTotals.fatal || 0);
   const nWarn = data.lvTotals.warn || 0;
@@ -297,24 +294,11 @@ export function Viewer({ data, onOpenFile, onClose }: Props) {
   const sel = selectedId !== null ? E[selectedId] : null;
   const sideOpen = showDiag || !!sel;
 
-  const pickFile = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) onOpenFile(file);
-    e.target.value = '';
-  };
-
   return (
     <>
       <header className="topbar">
         <Brand />
-        <div style={{ flex: '1 1 260px', minWidth: 0, display: 'flex', alignItems: 'center', gap: 12, paddingLeft: 16, borderLeft: '1px solid var(--border)' }}>
-          <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
-            <span className="mono" style={{ fontSize: 14, fontWeight: 500, color: 'var(--text-strong)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={data.fileName}>{data.fileName}</span>
-            <span style={{ fontSize: 12.5, color: 'var(--text-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {V.entries(fmtNum(total), total)} · {fmtSize(data.fileSize)} · {fmtText}
-            </span>
-          </div>
-        </div>
+        {tabBar}
         <div className="hide-sm" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
           {nErr > 0 && <button className="stat" type="button" onClick={() => changeLevels(ONLY_ERRORS)} title={V.onlyErrors}><span className="dot dot-error" />{V.errors(fmtNum(nErr), nErr)}</button>}
           {nWarn > 0 && <button className="stat" type="button" onClick={() => changeLevels(ERRORS_AND_WARNS)} title={V.errorsAndWarnings}><span className="dot dot-warn" />{V.warnings(fmtNum(nWarn), nWarn)}</button>}
@@ -325,13 +309,7 @@ export function Viewer({ data, onOpenFile, onClose }: Props) {
             <IconStethoscope /><span className="wide">{V.diagnose}</span>
             {nIssues > 0 && <span className="lv lv-error" style={{ minWidth: 22 }}>{nIssues}</span>}
           </button>
-          <label className="btn">
-            <IconFolder />
-            <span className="wide">{V.open}</span><span className="sr">{V.openAnother}</span>
-            <input className="sr" type="file" onChange={pickFile} />
-          </label>
           <TopControls />
-          <button className="icon-btn" type="button" onClick={onClose} aria-label={V.closeFile} title={V.closeFile}><IconClose size={18} /></button>
         </div>
       </header>
 
