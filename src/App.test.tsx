@@ -427,6 +427,7 @@ describe('App', () => {
 
     // Sessions : alice (30 min) est listée, le compte d'ordinateur est masqué par défaut
     fireEvent.click(screen.getByRole('button', { name: 'Statistics' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Sessions' }));
     const sessions = screen.getByRole('region', { name: 'User sessions' });
     expect(Array.from(sessions.querySelectorAll('.session')).map((x) => x.textContent)).toEqual([expect.stringMatching(/CORP\\alice.*Remote Desktop · from 192\.0\.2\.44.*30 min/)]);
     fireEvent.click(screen.getByLabelText('Also show services, computer and system accounts'));
@@ -467,6 +468,89 @@ describe('App', () => {
     expect(visible.map((r) => r.querySelector('.c-s')!.textContent)).toEqual(['web', 'web']);
     expect(visible[0].classList.contains('r-warn')).toBe(true);
     expect(screen.getByText(/Lines read with your saved format “pipes”/)).toBeTruthy();
+  });
+
+  it('crée une règle de diagnostic personnelle, puis la retrouve en important les réglages', async () => {
+    const { container } = renderApp();
+    const text = '2026-11-27T10:00:00Z INFO [batch] nightly export skipped: quota reached\n2026-11-27T10:00:01Z INFO [batch] done\n2026-11-27T10:00:02Z INFO [batch] idle';
+    fireEvent.change(container.querySelector('input[type=file]') as HTMLInputElement, { target: { files: [new File([text], 'batch.log')] } });
+    await waitFor(() => expect(rows(container)).toHaveLength(3));
+    fireEvent.click(screen.getByTitle('Detected issues and suggested fixes'));
+    await screen.findByText('No known issue detected in this file.');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add a rule' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save the rule' }));
+    expect(screen.getByRole('alert').textContent).toBe('Give a title, and a text or an event ID.');
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Nightly quota reached' } });
+    fireEvent.change(screen.getByLabelText('Text found in the line'), { target: { value: 'quota reached' } });
+    fireEvent.change(screen.getByLabelText('Severity'), { target: { value: 'high' } });
+    fireEvent.change(screen.getByLabelText('What to check, one step per line'), { target: { value: 'Raise the quota\nRun the export again' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save the rule' }));
+    // Le diagnostic du fichier ouvert est recalculé avec la nouvelle règle
+    const issue = await screen.findByRole('button', { name: /Your rule.*Nightly quota reached/ });
+    fireEvent.click(issue);
+    expect(screen.getByText('Run the export again')).toBeTruthy();
+    expect(rows(container)[0].querySelector('.diag-mark')).toBeTruthy();
+    expect(rows(container)[1].querySelector('.diag-mark')).toBeNull();
+
+    // Export des réglages, stockage vidé, puis import : la règle et le thème reviennent
+    const { exportSettings } = await import('./saved');
+    const json = exportSettings({ theme: 'light', density: 'spacious', bogus: 'ignored' });
+    expect(JSON.parse(json)).toMatchObject({ app: 'logfern', kind: 'settings', rules: [{ id: 'custom-nightly-quota-reached', eventId: '', severity: 'high' }] });
+    fireEvent.click(screen.getByRole('button', { name: 'Delete the rule Nightly quota reached' }));
+    await waitFor(() => expect(rows(container)[0].querySelector('.diag-mark')).toBeNull());
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Saved filters and highlights' }));
+    const pick = screen.getByText('Import settings').querySelector('input') as HTMLInputElement;
+    fireEvent.change(pick, { target: { files: [new File(['{"app":"other"}'], 'x.json')] } });
+    expect((await screen.findByRole('alert')).textContent).toBe('This is not a logfern settings file.');
+    fireEvent.change(pick, { target: { files: [new File([json], 'logfern-settings.json')] } });
+    await screen.findByText(/Imported: 0 filters, 0 highlights, 0 formats, 1 rules/);
+    await waitFor(() => expect(rows(container)[0].querySelector('.diag-mark')).toBeTruthy());
+    expect(document.documentElement.dataset.theme).toBe('light');
+    expect(JSON.parse(localStorage.getItem('logfern.ui')!)).toMatchObject({ theme: 'light', density: 'spacious' });
+    expect(JSON.parse(localStorage.getItem('logfern.ui')!).bogus).toBeUndefined();
+  });
+
+  it('propose de créer une règle à partir d’une ligne sans diagnostic', async () => {
+    const { container } = renderApp();
+    const text = '2026-11-27T10:00:00Z WARN [batch] strange thing happened in step 42\n2026-11-27T10:00:01Z INFO [batch] done';
+    fireEvent.change(container.querySelector('input[type=file]') as HTMLInputElement, { target: { files: [new File([text], 'odd.log')] } });
+    await waitFor(() => expect(rows(container)).toHaveLength(2));
+    fireEvent.click(rows(container)[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Create a rule from this line' }));
+    // Le formulaire s'ouvre dans le panneau Diagnostic, prérempli avec le message
+    expect((screen.getByLabelText('Text found in the line') as HTMLInputElement).value).toBe('strange thing happened in step 42');
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Step 42 oddity' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save the rule' }));
+    await screen.findByRole('button', { name: /Your rule.*Step 42 oddity/ });
+    expect(screen.getByText('Rule saved: Step 42 oddity')).toBeTruthy();
+  });
+
+  it('annonce les nouveautés après une mise à jour, jamais à la première visite', async () => {
+    const first = renderApp();
+    expect(screen.queryByText(/logfern was updated/)).toBeNull();
+    expect(localStorage.getItem('logfern.seen')).toBe('0.2.0');
+    first.unmount();
+
+    // Navigateur qui utilisait la version précédente
+    localStorage.setItem('logfern.seen', '0.1.0');
+    renderApp();
+    expect(screen.getByText('logfern was updated to version 0.2.0.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'See what’s new' }));
+    const dialog = screen.getByRole('dialog', { name: 'What’s new' });
+    expect(dialog.textContent).toContain('Version 0.2.0');
+    expect(dialog.textContent).not.toContain('Version 0.1.0');
+    expect(dialog.textContent).toContain('process tree');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByText(/logfern was updated/)).toBeNull();
+    expect(localStorage.getItem('logfern.seen')).toBe('0.2.0');
+
+    // L'aide redonne toutes les versions
+    fireEvent.keyDown(window, { key: '?' });
+    fireEvent.click(screen.getByRole('button', { name: 'What’s new' }));
+    expect(screen.getByRole('dialog', { name: 'What’s new' }).textContent).toContain('Version 0.1.0');
   });
 
   it('lit l’exemple Windows et le texte collé', async () => {

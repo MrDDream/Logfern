@@ -3,10 +3,41 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { usePrefs } from '../prefs';
+import type { Release } from '../whatsnew';
 import { IconClose } from './Icons';
 
 /** Fenêtre d'aide. */
-export function HelpDialog({ onClose, onTour }: { onClose: () => void; onTour: (() => void) | null }) {
+/** Fenêtre « Nouveautés » : les versions données, de la plus récente à la plus ancienne. */
+export function WhatsNewDialog({ releases, onClose }: { releases: Release[]; onClose: () => void }) {
+  const { prefs, t } = usePrefs();
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    box.current?.focus();
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [onClose]);
+  return (
+    <div className="modal-back" onPointerDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="panel modal help-dialog" role="dialog" aria-modal="true" aria-labelledby="news-title" tabIndex={-1} ref={box}>
+        <div className="side-head">
+          <b id="news-title" style={{ flex: 1, fontSize: 16, color: 'var(--text-strong)' }}>{t.news.title}</b>
+          <button className="icon-btn" type="button" aria-label={t.help.close} title={t.help.close} onClick={onClose}><IconClose size={18} /></button>
+        </div>
+        <div className="help-body">
+          {releases.map((r) => (
+            <section key={r.version} className="section" aria-label={t.news.version(r.version)}>
+              <span className="lbl">{t.news.version(r.version)}</span>
+              <ul className="tips">{r.items.map((it) => <li key={it.en}>{it[prefs.lang]}</li>)}</ul>
+            </section>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function HelpDialog({ onClose, onTour, onNews }: { onClose: () => void; onTour: (() => void) | null; onNews: () => void }) {
   const { t } = usePrefs();
   const H = t.help;
   const box = useRef<HTMLDivElement>(null);
@@ -24,7 +55,10 @@ export function HelpDialog({ onClose, onTour }: { onClose: () => void; onTour: (
           <button className="icon-btn" type="button" aria-label={H.close} title={H.close} onClick={onClose}><IconClose size={18} /></button>
         </div>
         <div className="help-body">
-          {onTour && <button type="button" className="btn btn-primary btn-sm" style={{ alignSelf: 'flex-start' }} onClick={onTour}>{H.startTour}</button>}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {onTour && <button type="button" className="btn btn-primary btn-sm" onClick={onTour}>{H.startTour}</button>}
+            <button type="button" className="btn btn-sm" onClick={onNews}>{t.news.title}</button>
+          </div>
           <section className="section" aria-label={H.shortcuts}>
             <span className="lbl">{H.shortcuts}</span>
             <dl className="keys">

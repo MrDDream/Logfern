@@ -149,6 +149,119 @@ const DEFS: Def[] = [
   { p: /windows defender/i, ids: ['1116', '1117'], label: { en: 'Malware detected / action taken', fr: 'Logiciel malveillant détecté / action effectuée' } },
 ];
 
+// ---------- Journaux Système et Application : événements courants hors Sécurité ----------
+// Consultés avant `DEFS` : une définition plus précise ici remplace un simple libellé de la liste générale.
+// Les gabarits ne servent que si tous leurs champs existent ; sinon le message retombe sur « libellé + champs ».
+
+const L = (en: string, fr: string): Txt => ({ en, fr });
+const SYSTEM_APP: Def[] = [
+  // Arrêts, démarrages, alimentation
+  { p: /user32/i, ids: ['1074'], label: L('Shutdown or restart requested', 'Arrêt ou redémarrage demandé'),
+    tpl: L('{param1} initiated the {param5} of {param2} on behalf of {param7}. Reason: {param3}', '{param1} a lancé l’opération « {param5} » de {param2} pour le compte de {param7}. Motif : {param3}') },
+  { p: LOG, ids: ['6008'], label: L('Previous shutdown was unexpected', 'Arrêt précédent inattendu'),
+    tpl: L('The previous system shutdown at {Data0} on {Data1} was unexpected.', 'L’arrêt précédent du système, à {Data0} le {Data1}, était inattendu.') },
+  { p: LOG, ids: ['6009'], label: L('Operating system version at boot', 'Version du système au démarrage') },
+  { p: LOG, ids: ['6011'], label: L('Computer name changed', 'Nom de l’ordinateur modifié') },
+  { p: LOG, ids: ['104'], label: L('Event log cleared', 'Journal d’événements effacé'),
+    tpl: L('The {Channel} log was cleared by {SubjectUserName}.', 'Le journal {Channel} a été effacé par {SubjectUserName}.') },
+  { p: LOG, ids: ['1102'], label: L('Audit log cleared', 'Journal d’audit effacé'),
+    tpl: L('The audit log was cleared by {SubjectUserName}.', 'Le journal d’audit a été effacé par {SubjectUserName}.') },
+  { p: /kernel-power/i, ids: ['42'], label: L('System is entering sleep', 'Mise en veille du système') },
+  { p: /kernel-power/i, ids: ['107'], label: L('System resumed from sleep', 'Sortie de veille du système') },
+  { p: /kernel-power/i, ids: ['109'], label: L('Shutdown started by the kernel power manager', 'Arrêt lancé par le gestionnaire d’alimentation du noyau') },
+  { p: /kernel-power/i, ids: ['105'], label: L('Power source changed', 'Changement de source d’alimentation') },
+  { p: /kernel-power/i, ids: ['506', '507'], label: L('Entering or leaving modern standby', 'Entrée ou sortie de veille moderne') },
+  { p: /power-troubleshooter/i, ids: ['1'], label: L('System returned from a low-power state', 'Sortie d’un état de basse consommation'),
+    tpl: L('The system returned from a low-power state. Wake source: {WakeSourceText}', 'Le système est sorti d’un état de basse consommation. Source du réveil : {WakeSourceText}') },
+  { p: /wer-systemerrorreporting|bugcheck/i, ids: ['1001'], label: L('Rebooted after a blue screen (bugcheck)', 'Redémarrage après un écran bleu (bugcheck)'),
+    tpl: L('The computer rebooted from a bugcheck: {param1}. A dump was saved in {param2}.', 'L’ordinateur a redémarré après un bugcheck : {param1}. Une image mémoire a été enregistrée dans {param2}.') },
+  { p: /kernel-general/i, ids: ['1'], label: L('System time changed', 'Heure du système modifiée') },
+  { p: /kernel-processor-power/i, ids: ['37'], label: L('Processor speed limited by firmware', 'Vitesse du processeur limitée par le microprogramme') },
+  { p: /winlogon/i, ids: ['7001'], label: L('User logon notification', 'Notification d’ouverture de session') },
+  { p: /winlogon/i, ids: ['7002'], label: L('User logoff notification', 'Notification de fermeture de session') },
+  { p: /winlogon/i, ids: ['4005'], label: L('Winlogon terminated unexpectedly', 'Arrêt inattendu de Winlogon') },
+  { p: /winlogon/i, ids: ['6005', '6006'], label: L('A logon component is taking a long time', 'Un composant d’ouverture de session met longtemps à répondre') },
+  { p: /wininit/i, ids: ['1015'], label: L('A critical system process failed', 'Échec d’un processus système critique') },
+  { p: /wininit|chkdsk/i, ids: ['1001', '26226'], label: L('Disk check results', 'Résultats de la vérification du disque') },
+
+  // Services
+  { p: SCM, ids: ['7030'], label: L('Interactive service not allowed', 'Service interactif non autorisé') },
+  { p: SCM, ids: ['7038'], label: L('Service could not log on', 'Ouverture de session d’un service impossible'),
+    tpl: L('The {param1} service was unable to log on as {param2}: {param3}', 'Le service {param1} n’a pas pu ouvrir de session en tant que {param2} : {param3}') },
+  { p: SCM, ids: ['7041'], label: L('Service account lacks the “log on as a service” right', 'Le compte du service n’a pas le droit « Ouvrir une session en tant que service »') },
+  { p: SCM, ids: ['7043'], label: L('Service did not shut down properly', 'Un service ne s’est pas arrêté correctement'),
+    tpl: L('The {param1} service did not shut down properly after receiving a preshutdown control.', 'Le service {param1} ne s’est pas arrêté correctement après la demande de pré-arrêt.') },
+
+  // Disques et volumes
+  { p: /volmgr/i, ids: ['161'], label: L('Crash dump file could not be created', 'Création du fichier d’image mémoire impossible') },
+  { p: /volmgr/i, ids: ['46'], label: L('Crash dump initialisation failed', 'Échec de l’initialisation de l’image mémoire') },
+  { p: /ntfs/i, ids: ['50'], label: L('Delayed write failed (possible data loss)', 'Échec d’une écriture différée (perte de données possible)') },
+  { p: /ntfs/i, ids: ['98'], label: L('Volume health status', 'État de santé du volume') },
+  { p: /volsnap/i, ids: ['25'], label: L('Shadow copies deleted (not enough storage)', 'Clichés instantanés supprimés (espace insuffisant)') },
+  { p: /volsnap/i, ids: ['36'], label: L('Shadow copies aborted (storage could not grow)', 'Clichés instantanés abandonnés (zone de stockage impossible à étendre)') },
+  { p: /^srv$|\\srv$/i, ids: ['2017', '2019', '2020'], label: L('File server: memory pool exhausted', 'Serveur de fichiers : réserve de mémoire épuisée') },
+
+  // Réseau, domaine, heure
+  { p: /tcpip/i, ids: ['4227', '4231'], label: L('TCP ports exhausted (outgoing connections fail)', 'Ports TCP épuisés (échec des connexions sortantes)') },
+  { p: /tcpip/i, ids: ['4199'], label: L('IP address conflict', 'Conflit d’adresse IP') },
+  { p: /dns client/i, ids: ['1014'], label: L('DNS name resolution timeout', 'Délai de résolution DNS dépassé'),
+    tpl: L('Name resolution for {QueryName} timed out: none of the configured DNS servers responded.', 'La résolution du nom {QueryName} a expiré : aucun des serveurs DNS configurés n’a répondu.') },
+  { p: /lsasrv/i, ids: ['40960', '40961'], label: L('Authentication error with a server', 'Erreur d’authentification auprès d’un serveur') },
+  { p: /kerberos/i, ids: ['4'], label: L('Kerberos ticket rejected (wrong account or duplicate name)', 'Ticket Kerberos rejeté (mauvais compte ou nom en double)') },
+  { p: /netlogon/i, ids: ['3210', '5722', '5805'], label: L('Computer account authentication failed', 'Échec d’authentification du compte d’ordinateur') },
+  { p: /grouppolicy/i, ids: ['1030', '1058'], label: L('Group Policy processing failed', 'Échec du traitement de la stratégie de groupe') },
+  { p: /grouppolicy/i, ids: ['1006'], label: L('Group Policy: could not reach the directory', 'Stratégie de groupe : annuaire injoignable') },
+  { p: /grouppolicy/i, ids: ['1500', '1501', '1502', '1503'], label: L('Group Policy applied', 'Stratégie de groupe appliquée') },
+  { p: /time-service/i, ids: ['35', '37'], label: L('Time synchronised with its source', 'Heure synchronisée avec sa source') },
+  { p: /time-service/i, ids: ['36'], label: L('Time not synchronised for a long period', 'Heure non synchronisée depuis longtemps') },
+
+  // Mises à jour et installations
+  { p: /windowsupdateclient/i, ids: ['19'], label: L('Update installed', 'Mise à jour installée'),
+    tpl: L('Update installed: {updateTitle}', 'Mise à jour installée : {updateTitle}') },
+  { p: /windowsupdateclient/i, ids: ['20'], label: L('Update failed to install', 'Échec d’installation d’une mise à jour'),
+    tpl: L('Update failed to install (error {errorCode}): {updateTitle}', 'Échec de l’installation (erreur {errorCode}) : {updateTitle}') },
+  { p: /windowsupdateclient/i, ids: ['43'], label: L('Update installation started', 'Installation d’une mise à jour commencée'),
+    tpl: L('Installation started: {updateTitle}', 'Installation commencée : {updateTitle}') },
+  { p: /windowsupdateclient/i, ids: ['44'], label: L('Update download started', 'Téléchargement d’une mise à jour commencé'),
+    tpl: L('Download started: {updateTitle}', 'Téléchargement commencé : {updateTitle}') },
+  { p: /msiinstaller/i, ids: ['1033'], label: L('Product installed (Windows Installer)', 'Produit installé (Windows Installer)'),
+    tpl: L('Windows Installer installed {Data0}, version {Data1} (status {Data3}).', 'Windows Installer a installé {Data0}, version {Data1} (état {Data3}).') },
+  { p: /msiinstaller/i, ids: ['1034'], label: L('Product removed (Windows Installer)', 'Produit désinstallé (Windows Installer)'),
+    tpl: L('Windows Installer removed {Data0}, version {Data1} (status {Data3}).', 'Windows Installer a désinstallé {Data0}, version {Data1} (état {Data3}).') },
+  { p: /msiinstaller/i, ids: ['1035'], label: L('Product reconfigured (Windows Installer)', 'Produit reconfiguré (Windows Installer)') },
+  { p: /msiinstaller/i, ids: ['1022'], label: L('Update installed (Windows Installer)', 'Mise à jour installée (Windows Installer)') },
+  { p: /msiinstaller/i, ids: ['1038'], label: L('Restart required by an installation', 'Redémarrage demandé par une installation') },
+  { p: /msiinstaller/i, ids: ['1040', '1042'], label: L('Installer transaction started or ended', 'Début ou fin d’une transaction d’installation') },
+  { p: /msiinstaller/i, ids: ['11707'], label: L('Installation completed', 'Installation terminée'), tpl: L('{Data0}', '{Data0}') },
+  { p: /msiinstaller/i, ids: ['11708'], label: L('Installation failed', 'Échec de l’installation'), tpl: L('{Data0}', '{Data0}') },
+  { p: /msiinstaller/i, ids: ['11724'], label: L('Removal completed', 'Désinstallation terminée'), tpl: L('{Data0}', '{Data0}') },
+  { p: /msiinstaller/i, ids: ['11728'], label: L('Configuration completed', 'Configuration terminée'), tpl: L('{Data0}', '{Data0}') },
+  { p: /restartmanager/i, ids: ['10000', '10001'], label: L('Restart Manager session started or ended', 'Début ou fin d’une session du Gestionnaire de redémarrage') },
+  { p: /restartmanager/i, ids: ['10010'], label: L('Application could not be restarted', 'Redémarrage d’une application impossible') },
+
+  // Applications
+  { p: /\.net runtime/i, ids: ['1026'], label: L('Unhandled .NET exception', 'Exception .NET non gérée'), tpl: L('{Data0}', '{Data0}') },
+  { p: /\.net runtime/i, ids: ['1023'], label: L('.NET runtime fatal error', 'Erreur fatale du runtime .NET') },
+  { p: /sidebyside/i, ids: ['33', '35', '59', '63', '80'], label: L('Side-by-side configuration error', 'Erreur de configuration côte à côte (SideBySide)') },
+  { p: /application popup/i, ids: ['26'], label: L('Error dialog shown by an application', 'Boîte d’erreur affichée par une application') },
+  { p: /user profile/i, ids: ['1511'], label: L('Temporary profile used (profile not found)', 'Profil temporaire utilisé (profil introuvable)') },
+  { p: /user profile/i, ids: ['1515'], label: L('Profile backed up (possible corruption)', 'Profil sauvegardé (corruption possible)') },
+  { p: /user profile/i, ids: ['1530'], label: L('Registry still in use at logoff', 'Registre encore utilisé à la fermeture de session') },
+  { p: /user profile/i, ids: ['1500', '1502', '1508'], label: L('User profile could not be loaded', 'Chargement du profil utilisateur impossible') },
+  { p: /esent/i, ids: ['102', '103', '105', '326', '327'], label: L('Database engine activity (ESENT)', 'Activité du moteur de base de données (ESENT)') },
+  { p: /esent/i, ids: ['454', '455', '467', '474', '481', '482', '489', '490', '508', '510', '533'], label: L('ESENT database error', 'Erreur de base de données ESENT') },
+  { p: /^vss$|\\vss$/i, ids: ['22', '8193', '8194', '12289', '12293'], label: L('Volume Shadow Copy error', 'Erreur du service de cliché instantané (VSS)') },
+  { p: /security-spp/i, ids: ['902', '903', '1003', '1066', '16384', '16394'], label: L('Software Protection (licensing) activity', 'Activité de la protection logicielle (licences)') },
+  { p: /security-spp/i, ids: ['8198'], label: L('License activation failed', 'Échec de l’activation de la licence') },
+  { p: /wmi/i, ids: ['10'], label: L('WMI event filter could not be reactivated', 'Filtre d’événements WMI impossible à réactiver') },
+  { p: /wmi-activity/i, ids: ['5858'], label: L('WMI operation failed', 'Échec d’une opération WMI') },
+  { p: /capi2/i, ids: ['513'], label: L('Cryptographic Services: system writer error', 'Services de chiffrement : erreur du rédacteur système') },
+  { p: /capi2/i, ids: ['4107'], label: L('Root certificate list could not be read', 'Liste des certificats racines illisible') },
+  { p: /perflib|perfnet|perfos/i, ids: ['1008', '1023', '2003', '2004'], label: L('Performance counters failed to load', 'Échec du chargement de compteurs de performance') },
+  { p: /search/i, ids: ['3028', '3036', '3104'], label: L('Windows Search error', 'Erreur de Windows Search') },
+  { p: /desktop window manager|^dwm/i, ids: ['9009', '9027'], label: L('Desktop Window Manager event', 'Événement du Gestionnaire de fenêtres') },
+];
+
 // ---------- Valeurs codées : %%NNNN, types d'ouverture de session, codes NTSTATUS ----------
 
 /** Paramètres de message (`%%NNNN`) que Windows remplace à l'affichage. */
@@ -285,7 +398,8 @@ function shown(key: string, value: string, lang: Lang, eventId: string): string 
 }
 
 function find(id: string, provider: string): Def | undefined {
-  return DEFS.find((d) => d.ids.includes(id) && d.p.test(provider));
+  const match = (d: Def) => d.ids.includes(id) && d.p.test(provider);
+  return SYSTEM_APP.find(match) ?? DEFS.find(match);
 }
 
 /** Libellé court d'un événement connu (« Service terminated unexpectedly »), sinon chaîne vide. */

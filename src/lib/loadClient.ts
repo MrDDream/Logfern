@@ -2,7 +2,7 @@
 // reconstitue les données. Sans worker disponible, tout se fait sur le fil principal.
 
 import { LoadError, loadFile, loadText, type LoadedData, type Progress } from './load';
-import { diagnoseAll, ruleById, type Issue } from './diagnose';
+import { diagnoseAll, getCustomRules, ruleById, type Issue } from './diagnose';
 import type { IssueLite, WorkerMessage, WorkerRequest } from './loadWorker';
 import type { LogEntry } from './types';
 
@@ -90,7 +90,7 @@ function inWorker(req: WorkerRequest, fallback: (p: Progress) => Promise<LoadedD
       e.preventDefault?.();
       if (settled) { resolveIssues([]); worker.terminate(); } else toMain();
     };
-    worker.postMessage(req);
+    worker.postMessage({ ...req, rules: getCustomRules() });
   });
 }
 

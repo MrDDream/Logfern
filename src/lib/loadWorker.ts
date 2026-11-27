@@ -2,10 +2,11 @@
 // pour que l'interface reste fluide sur les gros fichiers. Piloté par `loadClient.ts`.
 
 import { LoadError, loadFile, loadText, NeedsMainThread, type LoadedData, type ProgressStep } from './load';
-import { diagnoseAll } from './diagnose';
+import { diagnoseAll, setCustomRules, type CustomRuleDef } from './diagnose';
 import type { LogEntry } from './types';
 
-export type WorkerRequest = { file: File } | { text: string; name: string; size: number };
+/** `rules` : règles de diagnostic personnelles, à appliquer en plus des règles intégrées. */
+export type WorkerRequest = ({ file: File } | { text: string; name: string; size: number }) & { rules?: CustomRuleDef[] };
 
 /** Problème détecté, sous une forme transférable (la règle est désignée par son identifiant). */
 export interface IssueLite { ruleId: string; count: number; first: number | null; last: number | null; ids: Int32Array; sampleId: number }
@@ -38,6 +39,7 @@ ctx.onmessage = async (ev) => {
     for (let i = 0; i < entries.length; i += CHUNK) ctx.postMessage({ t: 'entries', chunk: entries.slice(i, i + CHUNK) });
     ctx.postMessage({ t: 'done' });
 
+    setCustomRules(req.rules ?? []);
     const issues: IssueLite[] = diagnoseAll(entries).map((is) => ({
       ruleId: is.rule.id, count: is.count, first: is.first, last: is.last, ids: Int32Array.from(is.ids), sampleId: is.sample.id,
     }));

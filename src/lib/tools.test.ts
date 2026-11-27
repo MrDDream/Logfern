@@ -77,6 +77,30 @@ describe('export structuré', () => {
     expect(lines[2]).toBe("2,2026-11-27T10:00:01.000Z,info,,'=SUM(A1:A2)");
   });
 
+  it('ajoute une colonne par champ, les plus fréquents d’abord', () => {
+    const lines = toCsv(E).replace(/^\uFEFF/, '').trim().split('\r\n');
+    const head = lines[0].split(',');
+    expect(head.slice(0, 5)).toEqual(['line', 'time', 'level', 'source', 'message']);
+    expect(head).toContain('status');
+    expect(head).toContain('method');
+    expect(lines[2].split(',')[head.indexOf('status')]).toBe('500');
+  });
+
+  it('ajoute l’ID d’événement et les données des journaux Windows', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { parseEvtx } = await import('./windows');
+    const buf = readFileSync(new URL('./fixtures/security.evtx', import.meta.url));
+    const res = await parseEvtx(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer, 50);
+    const { buildResult } = await import('./parse');
+    const entries = buildResult(res.records, false).entries;
+    const lines = toCsv(entries).replace(/^\uFEFF/, '').trim().split('\r\n');
+    const head = lines[0].split(',');
+    expect(head).toContain('event_id');
+    expect(head.indexOf('event_id')).toBeLessThan(head.indexOf('message'));
+    expect(head.length).toBeGreaterThan(7);
+    expect(head.length).toBeLessThanOrEqual(6 + 40);
+  });
+
   it('produit un JSON avec les champs structurés', () => {
     const out = JSON.parse(toJson(E));
     expect(out).toHaveLength(3);
@@ -144,5 +168,74 @@ describe('format de ligne personnalisé', () => {
     expect(compileFormat('(')).toHaveProperty('error');
     expect(compileFormat('^(\\S+) (.*)$')).toEqual({ error: 'groups' });
     expect(compileFormat('^(?<message>.*)$')).toHaveProperty('re');
+  });
+});
+
+describe('règles de diagnostic personnelles', () => {
+  it('reconnaît un texte ou un ID d’événement, avant les règles intégrées', async () => {
+    const { diagnose, diagnoseAll, ruleById, sanitizeRule, setCustomRules } = await import('./diagnose');
+    const text = ['2026-11-27T10:00:00Z INFO [batch] nightly export skipped: quota reached', '2026-11-27T10:00:01Z ERROR [db] connection refused', '2026-11-27T10:00:02Z INFO [batch] done'].join('\n');
+    try {
+      setCustomRules([{ id: 'custom-quota', title: 'Quota du lot nocturne', pattern: 'QUOTA reached', regex: false, eventId: '', severity: 'high', why: 'Le quota est atteint.', steps: ['Augmenter le quota'] }]);
+      const E = parseAll(text).entries;
+      // Insensible à la casse, et valable pour une ligne de niveau info
+      expect(diagnose(E[0]).map((r) => r.id)).toEqual(['custom-quota']);
+      expect(diagnose(E[0])[0]).toMatchObject({ platform: 'custom', severity: 'high', title: { en: 'Quota du lot nocturne', fr: 'Quota du lot nocturne' } });
+      expect(diagnose(E[2])).toEqual([]);
+      expect(diagnoseAll(E).map((i) => [i.rule.id, i.count])).toEqual([['custom-quota', 1], ['conn-refused', 1]]);
+      expect(ruleById('custom-quota')?.steps.fr).toEqual(['Augmenter le quota']);
+
+      // Changer les règles oublie les diagnostics déjà calculés
+      setCustomRules([{ id: 'custom-re', title: 'Export', pattern: 'export \\w+:', regex: true, eventId: '', severity: 'low', why: '', steps: [] }]);
+      expect(diagnose(E[0]).map((r) => r.id)).toEqual(['custom-re']);
+      expect(ruleById('custom-quota')).toBeUndefined();
+    } finally { setCustomRules([]); }
+
+    expect(sanitizeRule({ title: 'Sans motif' })).toBeNull();
+    expect(sanitizeRule({ title: 'Regex cassée', pattern: '(', regex: true })).toBeNull();
+    expect(sanitizeRule({ title: 'ID non numérique', eventId: '46x5' })).toBeNull();
+    expect(sanitizeRule({ title: ' Échecs de connexion ', eventId: '4625', steps: ['a', '', 3] })).toEqual({ id: 'custom-echecs-de-connexion', title: 'Échecs de connexion', pattern: '', regex: false, eventId: '4625', severity: 'medium', why: '', steps: ['a'] });
+  });
+});
+
+describe('nouveautés par version', () => {
+  it('compare les versions et liste celles parues depuis', async () => {
+    const { APP_VERSION, cmpVersion, releasesSince, RELEASES } = await import('../whatsnew');
+    expect(cmpVersion('0.10.0', '0.9.3')).toBeGreaterThan(0);
+    expect(cmpVersion('1.0.0', '1.0')).toBe(0);
+    // La version chargée a ses nouveautés, et elles sont rédigées dans les deux langues
+    expect(RELEASES[0].version).toBe(APP_VERSION);
+    expect(RELEASES.every((r) => r.items.length > 0 && r.items.every((i) => i.en && i.fr))).toBe(true);
+    expect(releasesSince('0.1.0').map((r) => r.version)).toEqual(RELEASES.filter((r) => r.version !== '0.1.0').map((r) => r.version));
+    expect(releasesSince(APP_VERSION)).toEqual([]);
+  });
+});
+
+describe('fichiers et dossiers déposés', () => {
+  const file = (name: string) => new File(['x'], name);
+  const fileHandle = (name: string) => ({ kind: 'file', name, getFile: async () => file(name) });
+  const dirHandle = (names: string[]) => ({ kind: 'directory', name: 'logs', values: async function* () { for (const n of names) yield fileHandle(n); } });
+  const item = (extra: object) => ({ kind: 'file', getAsFile: () => null, ...extra });
+
+  it('garde les fichiers tels quels et ouvre les journaux d’un dossier', async () => {
+    const { droppedFiles } = await import('./recent');
+    const dt = { items: [
+      item({ getAsFile: () => file('solo.log'), getAsFileSystemHandle: async () => fileHandle('solo.log') }),
+      item({ getAsFileSystemHandle: async () => dirHandle(['b.log', 'photo.png', 'a.log.1', 'notes.md', 'c.evtx']) }),
+    ] } as unknown as DataTransfer;
+    const out = await droppedFiles(dt);
+    expect(out.map((x) => x.file.name)).toEqual(['solo.log', 'a.log.1', 'b.log', 'c.evtx']);
+    expect(out.every((x) => !!x.handle)).toBe(true);
+  });
+
+  it('se rabat sur les entrées de fichiers, puis sur les fichiers simples', async () => {
+    const { droppedFiles } = await import('./recent');
+    const entry = (name: string) => ({ isFile: true, isDirectory: false, name, file: (ok: (f: File) => void) => ok(file(name)) });
+    let batch = 0;
+    const dir = { isFile: false, isDirectory: true, name: 'logs', createReader: () => ({ readEntries: (ok: (list: unknown[]) => void) => ok(batch++ === 0 ? [entry('z.log'), entry('readme.pdf'), entry('app.json')] : []) }) };
+    const dt = { items: [item({ webkitGetAsEntry: () => dir }), item({ getAsFile: () => file('plain.txt') })] } as unknown as DataTransfer;
+    expect((await droppedFiles(dt)).map((x) => [x.file.name, !!x.handle])).toEqual([['app.json', false], ['z.log', false], ['plain.txt', false]]);
+    // Navigateur sans liste d'éléments : les fichiers du dépôt
+    expect((await droppedFiles({ files: [file('old.log')] } as unknown as DataTransfer)).map((x) => x.file.name)).toEqual(['old.log']);
   });
 });

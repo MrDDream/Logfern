@@ -36,6 +36,8 @@ interface Props {
   onFollow: (id: string) => void;
   /** Ne garder que les événements Windows de cet ID. */
   onEventId: (id: string) => void;
+  /** Crée une règle de diagnostic personnelle à partir de cette ligne. */
+  onCreateRule: () => void;
 }
 
 /** Trace de pile : les suites de lignes de bibliothèques sont repliées, le code de l'application reste visible. */
@@ -78,7 +80,7 @@ function KvRow({ k, v, kind = 'str', depth = 0, note, onSearch, onExclude, onFol
   );
 }
 
-export function DetailPanel({ entry: sel, group: g, kind, onClose, onPrev, onNext, onContext, onSource, onSimilar, onCopy, onSearchValue, onExcludeValue, onExcludeSource, pinned, onPin, note, onNote, onFollow, onEventId }: Props) {
+export function DetailPanel({ entry: sel, group: g, kind, onClose, onPrev, onNext, onContext, onSource, onSimilar, onCopy, onSearchValue, onExcludeValue, onExcludeSource, pinned, onPin, note, onNote, onFollow, onEventId, onCreateRule }: Props) {
   const { prefs, t } = usePrefs();
   const L = prefs.lang;
   const isWinStructured = !!sel.win && !!sel.fields && 'System' in sel.fields;
@@ -155,7 +157,7 @@ export function DetailPanel({ entry: sel, group: g, kind, onClose, onPrev, onNex
           </div>
         )}
 
-        <EntryDiagnosis entry={sel} rules={rules} />
+        <EntryDiagnosis entry={sel} rules={rules} onCreateRule={onCreateRule} />
 
         {sql && (
           <div className="section">

@@ -6,7 +6,8 @@ import { searchLinks, searchableMessage, type Issue, type Rule } from '../lib/di
 import { fmtDuration, fmtFull, fmtNum } from '../lib/format';
 import type { Incident } from '../lib/incidents';
 import type { LogEntry } from '../lib/types';
-import { IconChevron, IconClose, IconCopy, IconDownload, IconExternal, IconStethoscope } from './Icons';
+import { CustomRules, type RuleDraft } from './CustomRules';
+import { IconChevron, IconClose, IconCopy, IconDownload, IconExternal, IconPrinter, IconStethoscope } from './Icons';
 
 /** Rend `du texte avec du code` en mettant les passages entre accents graves dans <code>. */
 export function RichText({ text }: { text: string }) {
@@ -40,21 +41,25 @@ export function RuleCard({ rule, entry }: { rule: Rule; entry: LogEntry | null }
         <span className="plat">{t.diag.platforms[rule.platform]}</span>
         {rule.title[L]}
       </h3>
-      <div className="section">
-        <span className="lbl">{t.diag.why}</span>
-        <p>{rule.why[L]}</p>
-      </div>
-      <div className="section">
-        <span className="lbl">{t.diag.steps}</span>
-        <ol>{rule.steps[L].map((s, i) => <li key={i}><RichText text={s} /></li>)}</ol>
-      </div>
+      {rule.why[L] && (
+        <div className="section">
+          <span className="lbl">{t.diag.why}</span>
+          <p>{rule.why[L]}</p>
+        </div>
+      )}
+      {rule.steps[L].length > 0 && (
+        <div className="section">
+          <span className="lbl">{t.diag.steps}</span>
+          <ol>{rule.steps[L].map((s, i) => <li key={i}><RichText text={s} /></li>)}</ol>
+        </div>
+      )}
       {entry && <Links query={rule.query(entry).trim() || searchableMessage(entry)} platform={rule.platform} />}
     </div>
   );
 }
 
 /** Section « Diagnostic » du panneau de détail. */
-export function EntryDiagnosis({ entry, rules }: { entry: LogEntry; rules: Rule[] }) {
+export function EntryDiagnosis({ entry, rules, onCreateRule }: { entry: LogEntry; rules: Rule[]; /** Ouvre le formulaire de règle personnelle, prérempli d'après cette ligne. */ onCreateRule: () => void }) {
   const { prefs, t } = usePrefs();
   const bad = entry.lv === 'fatal' || entry.lv === 'error' || entry.lv === 'warn';
   if (!rules.length && !bad) return null;
@@ -70,6 +75,7 @@ export function EntryDiagnosis({ entry, rules }: { entry: LogEntry; rules: Rule[
         <div className="diag">
           <p className="muted">{t.diag.noRule}</p>
           <Links query={searchableMessage(entry)} platform={entry.win ? 'windows' : null} />
+          <button type="button" className="btn btn-sm" style={{ alignSelf: 'flex-start' }} onClick={onCreateRule}>{t.rules.fromEntry}</button>
         </div>
       )}
     </details>
@@ -83,12 +89,16 @@ interface PanelProps {
   onClose: () => void;
   onCopyReport: () => void;
   onDownloadReport: () => void;
+  onPrintReport: () => void;
+  /** Règle personnelle à créer (formulaire ouvert et prérempli). */
+  ruleDraft: RuleDraft | null;
+  onRuleSaved: (title: string) => void;
   incidents: Incident[];
   onShowPeriod: (inc: Incident) => void;
 }
 
 /** Vue d'ensemble des problèmes détectés dans le fichier. */
-export function DiagnosticPanel({ issues, activeId, onShow, onClose, onCopyReport, onDownloadReport, incidents, onShowPeriod }: PanelProps) {
+export function DiagnosticPanel({ issues, activeId, onShow, onClose, onCopyReport, onDownloadReport, onPrintReport, ruleDraft, onRuleSaved, incidents, onShowPeriod }: PanelProps) {
   const { prefs, t } = usePrefs();
   const [open, setOpen] = useState<string | null>(activeId);
   return (
@@ -104,6 +114,7 @@ export function DiagnosticPanel({ issues, activeId, onShow, onClose, onCopyRepor
           <div className="actions">
             <button type="button" className="btn btn-sm" onClick={onCopyReport}><IconCopy size={15} />{t.report.copy}</button>
             <button type="button" className="btn btn-sm" onClick={onDownloadReport}><IconDownload size={15} />{t.report.download}</button>
+            <button type="button" className="btn btn-sm" onClick={onPrintReport}><IconPrinter size={15} />{t.print.button}</button>
           </div>
         )}
         {incidents.length > 0 && (
@@ -147,6 +158,8 @@ export function DiagnosticPanel({ issues, activeId, onShow, onClose, onCopyRepor
             </div>
           );
         })}
+        {/* La clé rouvre le formulaire, prérempli, à chaque nouvelle demande de création */}
+        <CustomRules key={ruleDraft ? JSON.stringify(ruleDraft) : 'none'} draft={ruleDraft} onSaved={onRuleSaved} />
       </div>
     </>
   );

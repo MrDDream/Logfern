@@ -5,7 +5,8 @@
 import type { Lang } from './format';
 import type { LevelKey, LogEntry } from './types';
 
-export type Platform = 'windows' | 'linux' | 'web' | 'app' | 'db' | 'network';
+/** `custom` : règle définie par l'utilisateur. */
+export type Platform = 'windows' | 'linux' | 'web' | 'app' | 'db' | 'network' | 'custom';
 export type Severity = 'high' | 'medium' | 'low';
 
 interface Txt { en: string; fr: string }
@@ -800,11 +801,75 @@ const GENERIC = new Set(['conn-refused', 'timeout', 'permission', 'container-hea
 const ORDERED = [...RULES.filter((r) => !GENERIC.has(r.id)), ...RULES.filter((r) => GENERIC.has(r.id))];
 
 const BY_ID = new Map(RULES.map((r) => [r.id, r]));
-/** Identifiants de toutes les règles (tests). */
+/** Identifiants de toutes les règles intégrées (tests). */
 export const RULE_IDS: readonly string[] = RULES.map((r) => r.id);
-export const ruleById = (id: string): Rule | undefined => BY_ID.get(id);
+export const ruleById = (id: string): Rule | undefined => BY_ID.get(id) ?? custom.find((r) => r.id === id);
 
-const cache = new WeakMap<LogEntry, Rule[]>();
+// ---------- Règles personnelles ----------
+
+/** Règle définie par l'utilisateur : un texte, un ID d'événement Windows, ou les deux. */
+export interface CustomRuleDef {
+  id: string;
+  title: string;
+  /** Texte recherché dans la ligne, sans tenir compte de la casse (ou expression régulière). */
+  pattern: string;
+  regex: boolean;
+  /** ID d'événement Windows ; vide si la règle ne porte que sur le texte. */
+  eventId: string;
+  severity: Severity;
+  why: string;
+  steps: string[];
+}
+
+let customDefs: CustomRuleDef[] = [];
+let custom: Rule[] = [];
+let cache = new WeakMap<LogEntry, Rule[]>();
+
+const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : '');
+
+/** Valide une règle venue du stockage ou d'un fichier importé ; null si elle est inutilisable. */
+export function sanitizeRule(x: unknown): CustomRuleDef | null {
+  if (!x || typeof x !== 'object') return null;
+  const o = x as Record<string, unknown>;
+  const title = str(o.title, 120).trim();
+  const pattern = str(o.pattern, 400);
+  const eventId = str(o.eventId, 10).trim();
+  const regex = o.regex === true;
+  if (!title || (!pattern.trim() && !eventId) || (eventId && !/^\d+$/.test(eventId))) return null;
+  if (regex) { try { new RegExp(pattern); } catch { return null; } }
+  const severity: Severity = o.severity === 'high' || o.severity === 'low' ? o.severity : 'medium';
+  const steps = Array.isArray(o.steps) ? o.steps.map((s) => str(s, 400).trim()).filter(Boolean).slice(0, 12) : [];
+  const id = /^custom-[\w-]{1,80}$/.test(str(o.id, 90)) ? str(o.id, 90) : customRuleId(title);
+  return { id, title, pattern, regex, eventId, severity, why: str(o.why, 1200).trim(), steps };
+}
+
+/** Identifiant stable d'une règle personnelle, d'après son titre. */
+export function customRuleId(title: string): string {
+  const slug = title.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
+  return 'custom-' + (slug || 'rule');
+}
+
+function toRule(d: CustomRuleDef): Rule {
+  const re = d.pattern.trim() ? new RegExp(d.regex ? d.pattern : d.pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') : null;
+  return {
+    id: d.id, platform: 'custom', severity: d.severity,
+    title: { en: d.title, fr: d.title }, why: { en: d.why, fr: d.why }, steps: { en: d.steps, fr: d.steps },
+    query: (e) => (e.win ? winQuery(e) : searchableMessage(e)),
+    // Une règle personnelle vaut pour tous les niveaux : c'est l'utilisateur qui décide de ce qui compte
+    test: (e, t) => (!d.eventId || e.win?.id === d.eventId) && (!re || re.test(t) || re.test(e.raw)),
+  };
+}
+
+/**
+ * Remplace les règles personnelles (testées avant les règles intégrées). Les diagnostics déjà calculés
+ * sont oubliés. À appeler aussi dans le worker de chargement, qui a sa propre copie du module.
+ */
+export function setCustomRules(defs: CustomRuleDef[]): void {
+  customDefs = defs.map(sanitizeRule).filter((d): d is CustomRuleDef => d !== null);
+  custom = customDefs.map(toRule);
+  cache = new WeakMap();
+}
+export const getCustomRules = (): CustomRuleDef[] => customDefs;
 
 /** Règles qui correspondent à une entrée (au plus 2, les plus spécifiques d'abord). */
 export function diagnose(e: LogEntry): Rule[] {
@@ -812,8 +877,13 @@ export function diagnose(e: LogEntry): Rule[] {
   if (!r) {
     const t = textOf(e);
     r = [];
-    for (const rule of ORDERED) {
+    for (const rule of custom) {
       if (rule.test(e, t)) { r.push(rule); if (r.length >= 2) break; }
+    }
+    if (r.length < 2) {
+      for (const rule of ORDERED) {
+        if (rule.test(e, t)) { r.push(rule); if (r.length >= 2) break; }
+      }
     }
     cache.set(e, r);
   }

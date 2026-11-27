@@ -5,7 +5,11 @@ import { useState } from 'react';
 import { fmtAxis, fmtDuration, fmtNum } from '../lib/format';
 import { usePrefs } from '../prefs';
 import type { Histogram as Hist } from '../lib/view';
-import { IconChevron } from './Icons';
+import type { Incident } from '../lib/incidents';
+import { IconChevron, IconPin } from './Icons';
+
+/** Ligne épinglée à repérer sur la frise. */
+export interface PinMark { id: number; time: number; n: number; note: string }
 
 interface Props {
   hist: Hist;
@@ -19,11 +23,16 @@ interface Props {
   onDown: (i: number) => void;
   onEnter: (i: number) => void;
   onPick: (i: number) => void;
+  /** Repères : rafales d'erreurs détectées et lignes épinglées. */
+  incidents: Incident[];
+  pins: PinMark[];
+  onIncident: (inc: Incident) => void;
+  onPin: (id: number) => void;
 }
 
 const TICKS = [0, 0.25, 0.5, 0.75, 1];
 
-export function Histogram({ hist, tMin, tMax, rangeIdx, drag, open, onToggle, onDown, onEnter, onPick }: Props) {
+export function Histogram({ hist, tMin, tMax, rangeIdx, drag, open, onToggle, onDown, onEnter, onPick, incidents, pins, onIncident, onPin }: Props) {
   const { t } = usePrefs();
   const V = t.viewer;
   const [hover, setHover] = useState<number | null>(null);
@@ -35,8 +44,25 @@ export function Histogram({ hist, tMin, tMax, rangeIdx, drag, open, onToggle, on
     return V.bucket(fmtAxis(tMin + i * hist.w, span), fmtAxis(tMin + (i + 1) * hist.w, span), fmtNum(b.e + b.w + b.o), fmtNum(b.e), fmtNum(b.w));
   };
 
+  // Repères visibles dans les bornes affichées
+  const pos = (ms: number) => Math.min(100, Math.max(0, ((ms - tMin) / span) * 100));
+  const bursts = span > 0 ? incidents.filter((i) => i.end >= tMin && i.start <= tMax) : [];
+  const pinned = span > 0 ? pins.filter((p) => p.time >= tMin && p.time <= tMax) : [];
+
   return (
     <section className={'panel histpanel' + (open ? '' : ' closed')} aria-label={V.histAria}>
+      {open && (bursts.length > 0 || pinned.length > 0) && (
+        <div className="hist-marks" role="group" aria-label={V.marks}>
+          {bursts.map((inc) => {
+            const text = V.markBurst(fmtNum(inc.count), fmtAxis(inc.start, span), fmtAxis(inc.end, span));
+            return <button key={'b' + inc.start} type="button" className="hmark burst" style={{ left: pos(inc.start) + '%', width: 'max(12px, ' + (pos(inc.end) - pos(inc.start)) + '%)' }} aria-label={text} title={text} onClick={() => onIncident(inc)} />;
+          })}
+          {pinned.map((p) => {
+            const text = V.markPin(p.n, p.note);
+            return <button key={'p' + p.id} type="button" className="hmark pin" style={{ left: pos(p.time) + '%' }} aria-label={text} title={text} onClick={() => onPin(p.id)}><IconPin size={11} /></button>;
+          })}
+        </div>
+      )}
       {open && (
         <div className="hist" title={V.histHelp} onPointerLeave={() => setHover(null)}>
           {hist.B.map((b, i) => {

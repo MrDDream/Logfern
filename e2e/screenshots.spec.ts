@@ -7,7 +7,7 @@ const shot = (page: Page, name: string) => page.screenshot({ path: 'docs/screens
 
 for (const theme of ['dark', 'light'] as const) {
   test('captures ' + theme, async ({ page }) => {
-    await page.addInitScript((th) => { localStorage.setItem('logfern.ui', JSON.stringify({ theme: th, lang: 'en' })); localStorage.setItem('logfern.tour', 'done'); }, theme);
+    await page.addInitScript((th) => { localStorage.setItem('logfern.ui', JSON.stringify({ theme: th, lang: 'en' })); localStorage.setItem('logfern.tour', 'done'); localStorage.setItem('logfern.seen', '99.0.0'); }, theme);
     await page.goto('./');
     await page.getByRole('heading', { level: 1 }).waitFor();
     await shot(page, 'home-' + theme);

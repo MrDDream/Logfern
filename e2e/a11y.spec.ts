@@ -29,9 +29,33 @@ for (const theme of ['dark', 'light'] as const) {
     await page.locator('.issue').first().click();
     await check(page, 'diagnostic', found);
 
+    // Épingler la ligne ouverte ajoute un repère sur la frise ; la bannière de nouveautés est aussi contrôlée
+    await page.keyboard.press('b');
+    await page.getByRole('group', { name: 'Markers on the timeline' }).waitFor();
+
     await page.getByRole('button', { name: 'Statistics' }).click();
     await page.locator('.bar').first().waitFor();
     await check(page, 'statistiques', found);
+    // Chaque onglet des statistiques (l'exemple Windows a des sessions et un résumé de sécurité)
+    const tabs = page.getByRole('complementary', { name: 'Statistics' }).getByRole('tab');
+    for (let i = 1; i < await tabs.count(); i++) {
+      await tabs.nth(i).click();
+      await check(page, 'statistiques · ' + (await tabs.nth(i).textContent()), found);
+    }
+
+    await page.getByTitle('Detected issues and suggested fixes').click();
+    await page.getByRole('button', { name: 'Add a rule' }).click();
+    await page.getByLabel('Title').fill('My rule');
+    await page.getByRole('button', { name: 'Save the rule' }).click();
+    await check(page, 'règle personnelle (erreur de saisie)', found);
+    await page.keyboard.press('Escape');
+
+    await page.getByRole('button', { name: 'Saved filters and highlights' }).click();
+    await check(page, 'filtres et réglages', found);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('?');
+    await page.getByRole('button', { name: 'What’s new', exact: true }).click();
+    await check(page, 'nouveautés', found);
     expect(found).toEqual([]);
   });
 }

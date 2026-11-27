@@ -54,7 +54,8 @@ test('recherche assistée au clavier, puis export CSV', async ({ page }) => {
   const file = await download;
   expect(file.suggestedFilename()).toBe('burst-filtered.csv');
   const csv = readFileSync(await file.path(), 'utf8');
-  expect(csv.split('\r\n')[0].replace(/^﻿/, '')).toBe('line,time,level,source,message');
+  // Colonnes fixes, puis une colonne par champ du fichier
+  expect(csv.split('\r\n')[0].replace(/^﻿/, '')).toMatch(/^line,time,level,source,message,.*\bstatus\b/);
   expect(csv.trim().split('\r\n')).toHaveLength(31);
 });
 
@@ -291,8 +292,11 @@ test('suivi en direct : les lignes ajoutées au fichier apparaissent', async ({ 
   await page.getByRole('region', { name: 'Recent files' }).getByRole('button', { name: /live\.log/ }).click();
   await expect(rows(page)).toHaveCount(2);
 
-  await page.getByRole('button', { name: 'Live' }).click();
-  await expect(page.getByRole('button', { name: 'Live' })).toHaveAttribute('aria-pressed', 'true');
+  // Le suivi se règle dans le menu Affichage ; un point sur l'onglet signale qu'il est actif
+  await page.getByRole('button', { name: 'Display settings' }).click();
+  await page.getByLabel('Follow the file live').check();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('tab', { selected: true }).locator('.live-dot')).toBeVisible();
   await page.evaluate(async () => {
     const dir = await navigator.storage.getDirectory();
     const handle = await dir.getFileHandle('live.log');
@@ -324,6 +328,7 @@ test('aide, visite guidée et graphique d’un champ', async ({ page }) => {
   await page.keyboard.press('Escape');
 
   await page.getByRole('button', { name: 'Statistics' }).click();
+  await page.getByRole('tab', { name: 'Chart' }).click();
   const chart = page.getByRole('region', { name: 'Chart of a field' });
   await expect(chart.locator('select').first()).toHaveValue('duration');
   await expect(chart.locator('path.chart-line').first()).toBeVisible();
@@ -333,4 +338,153 @@ test('aide, visite guidée et graphique d’un champ', async ({ page }) => {
   await expect(chart.locator('.chart-tip')).toBeVisible();
   await chart.getByText('Values as a table').click();
   await expect(chart.locator('tbody tr').first()).toBeVisible();
+});
+
+/** Export XML de l'Observateur d'événements, fabriqué : échecs de connexion, service installé, processus, session RDP. */
+function windowsXml(): string {
+  const ev = (id: number, provider: string, time: string, data: Record<string, string>, userData = false) => {
+    const body = userData
+      ? '<UserData><EventXML>' + Object.entries(data).map(([k, v]) => '<' + k + '>' + v + '</' + k + '>').join('') + '</EventXML></UserData>'
+      : '<EventData>' + Object.entries(data).map(([k, v]) => '<Data Name="' + k + '">' + v + '</Data>').join('') + '</EventData>';
+    return '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="' + provider + '"/><EventID>' + id + '</EventID><Level>0</Level>'
+      + '<TimeCreated SystemTime="2026-11-27T' + time + '.000Z"/><Channel>Security</Channel><Computer>SRV01</Computer></System>' + body + '</Event>';
+  };
+  const SEC = 'Microsoft-Windows-Security-Auditing';
+  const LSM = 'Microsoft-Windows-TerminalServices-LocalSessionManager';
+  const fail = (time: string, user: string) => ev(4625, SEC, time, { TargetUserName: user, IpAddress: '203.0.113.9', Status: '0xC000006D', SubStatus: '0xC000006A', LogonType: '3' });
+  return '<?xml version="1.0" encoding="utf-8"?><Events>' + [
+    fail('08:00:01', 'alice'), fail('08:00:02', 'alice'), fail('08:00:03', 'bob'),
+    ev(7045, 'Service Control Manager', '08:01:00', { ServiceName: 'UpdaterSvc', ImagePath: 'C:\\Temp\\u.exe', ServiceType: 'user mode service', StartType: 'auto start', AccountName: 'LocalSystem' }),
+    ev(4688, SEC, '08:02:00', { NewProcessId: '0x1f4', NewProcessName: 'C:\\Windows\\System32\\cmd.exe', ProcessId: '0x64', CommandLine: 'cmd.exe /c build.bat', SubjectUserName: 'alice', TargetUserName: '-' }),
+    ev(4688, SEC, '08:02:01', { NewProcessId: '0x2bc', NewProcessName: 'C:\\Windows\\System32\\whoami.exe', ProcessId: '0x1f4', CommandLine: 'whoami /all', SubjectUserName: 'alice', TargetUserName: '-' }),
+    ev(4689, SEC, '08:02:02', { ProcessId: '0x2bc', ProcessName: 'C:\\Windows\\System32\\whoami.exe', Status: '0x0' }),
+    ev(21, LSM, '09:00:00', { User: 'CORP\\alice', SessionID: '2', Address: '198.51.100.4' }, true),
+    ev(23, LSM, '09:45:00', { User: 'CORP\\alice', SessionID: '2' }, true),
+  ].join('') + '</Events>';
+}
+
+test('Windows : résumé de sécurité, arbre des processus et sessions Bureau à distance', async ({ page }) => {
+  await upload(page, 'events.xml', windowsXml());
+  await expect(rows(page)).toHaveCount(9);
+  await page.getByRole('button', { name: 'Statistics' }).click();
+  const stats = page.getByRole('complementary', { name: 'Statistics' });
+  await expect(stats.getByRole('tab')).toHaveText(['Overview', 'Compare', 'Sessions', 'Security', 'Processes']);
+
+  // Sécurité : échecs par compte, puis filtre en un clic
+  await stats.getByRole('tab', { name: 'Security' }).click();
+  const failures = stats.getByRole('region', { name: 'Failed logons' });
+  await expect(failures).toContainText('3 failed logons');
+  await expect(failures.locator('.bar').first()).toContainText('alice');
+  await expect(failures).toContainText('wrong password');
+  await expect(stats.getByRole('region', { name: 'Services and tasks installed' })).toContainText('UpdaterSvc');
+  await failures.locator('.bar', { hasText: 'alice' }).first().click();
+  await expect(rows(page)).toHaveCount(2);
+  await expect(page.locator('.filters')).toContainText('Event ID 4625');
+
+  // Processus : whoami sous cmd ; un clic montre l'événement dans son contexte
+  await stats.getByRole('tab', { name: 'Processes' }).click();
+  const nodes = stats.locator('.pnode');
+  await expect(nodes).toHaveCount(2);
+  await expect(nodes.first()).toContainText('cmd.exe');
+  await expect(nodes.nth(1)).toContainText('whoami /all');
+  await stats.getByRole('button', { name: 'Collapse cmd.exe' }).click();
+  await expect(nodes).toHaveCount(1);
+  await stats.getByRole('searchbox').fill('whoami');
+  await expect(nodes).toHaveCount(2);
+
+  // Sessions Bureau à distance : 45 minutes, fermée ; l'onglet choisi est mémorisé
+  await stats.getByRole('tab', { name: 'Sessions' }).click();
+  const rdp = stats.getByRole('region', { name: 'Remote Desktop sessions' });
+  await expect(rdp.locator('.session')).toContainText(['CORP\\alice']);
+  await expect(rdp.locator('.session')).toContainText(['from 198.51.100.4']);
+  await expect(rdp.locator('.session')).toContainText(['45 min']);
+  await rdp.locator('.session').click();
+  await expect(page.locator('.row.ctx-target')).toContainText('21');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Statistics' }).click();
+  await expect(stats.getByRole('tab', { selected: true })).toHaveText('Sessions');
+});
+
+test('repères sur la frise : rafale d’erreurs et ligne épinglée', async ({ page }) => {
+  await upload(page, 'burst.log', burstLog());
+  await expect(rows(page).first()).toBeVisible();
+  const marks = page.getByRole('group', { name: 'Markers on the timeline' });
+  const burst = marks.getByRole('button', { name: /Error burst: 30 errors/ });
+  await expect(burst).toBeVisible();
+
+  // Épingler une ligne ajoute son repère ; un clic dessus y ramène, même si un filtre la masque
+  await rows(page).nth(3).click();
+  await page.keyboard.press('b');
+  const pin = marks.getByRole('button', { name: /Pinned line 4/ });
+  await expect(pin).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('combobox', { name: 'Search the logs' }).fill('status:500');
+  await expect(page.locator('.filters')).toContainText('30 / 150 entries');
+  await pin.click();
+  await expect(page.locator('.row.ctx-target')).toHaveCount(1);
+  await expect(page.getByRole('complementary', { name: 'Entry details' })).toBeVisible();
+  await page.getByRole('button', { name: 'Back to results' }).click();
+
+  // Un clic sur la rafale zoome sur sa période
+  await burst.click();
+  await expect(page.getByRole('button', { name: 'Reset zoom' })).toBeVisible();
+  await expect(page.locator('.filters')).toContainText('Period');
+});
+
+test('rapport imprimable : visible seulement à l’impression, avec la frise', async ({ page }) => {
+  await page.addInitScript(() => { window.print = () => { (window as unknown as { printed: number }).printed = ((window as unknown as { printed?: number }).printed ?? 0) + 1; }; });
+  await page.reload();
+  await upload(page, 'burst.log', burstLog());
+  await expect(rows(page).first()).toBeVisible();
+  await page.getByTitle('Detected issues and suggested fixes').click();
+  await page.getByRole('button', { name: 'Print / PDF' }).click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { printed?: number }).printed)).toBe(1);
+
+  const report = page.locator('.print-report');
+  await expect(report).toBeHidden();
+  await page.emulateMedia({ media: 'print' });
+  await expect(report).toBeVisible();
+  await expect(page.locator('.viewer')).toBeHidden();
+  await expect(report.getByRole('heading', { level: 1 })).toHaveText('logfern report — burst.log');
+  await expect(report).toContainText('Error bursts (1)');
+  await expect(report).toContainText('Detected issues');
+  // Frise : légende nommée avec les totaux, et des barres pour chaque série présente
+  await expect(report.locator('.print-legend')).toContainText('Errors · 30');
+  await expect(report.locator('.print-legend')).toContainText('Other levels · 120');
+  expect(await report.locator('svg rect').count()).toBeGreaterThan(30);
+  // Le rapport est sur fond clair même en thème sombre
+  expect(await report.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgb(255, 255, 255)');
+  await page.emulateMedia({ media: 'screen' });
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  await expect(report).toHaveCount(0);
+});
+
+test('coller un journal sur l’accueil, puis règle personnelle appliquée au fichier suivant', async ({ page }) => {
+  const text = '2026-11-27T10:00:00Z INFO [batch] nightly export skipped: quota reached\n2026-11-27T10:00:01Z INFO [batch] done\n';
+  await page.evaluate((pasted) => {
+    const dt = new DataTransfer();
+    dt.setData('text/plain', pasted);
+    document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true }));
+  }, text);
+  await expect(rows(page)).toHaveCount(2);
+  await expect(page.getByRole('tab', { selected: true })).toContainText('pasted.log');
+
+  // Règle créée à la main : le fichier ouvert est aussitôt réévalué
+  await page.getByTitle('Detected issues and suggested fixes').click();
+  const panel = page.getByRole('complementary', { name: 'Detected issues' });
+  await panel.getByRole('button', { name: 'Add a rule' }).click();
+  await panel.getByLabel('Title').fill('Nightly quota reached');
+  await panel.getByLabel('Text found in the line').fill('quota reached');
+  await panel.getByLabel('What to check, one step per line').fill('Raise the quota');
+  await panel.getByRole('button', { name: 'Save the rule' }).click();
+  await expect(panel.locator('.issue')).toContainText(['Nightly quota reached']);
+  await expect(rows(page).first().locator('.diag-mark')).toHaveCount(1);
+
+  // Un fichier ouvert ensuite est diagnostiqué par le worker, qui reçoit la règle
+  await upload(page, 'next.log', text + text);
+  await expect(page.getByRole('tab', { selected: true })).toContainText('next.log');
+  await expect(rows(page)).toHaveCount(4);
+  await page.getByTitle('Detected issues and suggested fixes').click();
+  await expect(page.getByRole('complementary', { name: 'Detected issues' }).locator('.issue')).toContainText(['2 occurrences']);
 });

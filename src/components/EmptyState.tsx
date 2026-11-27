@@ -5,7 +5,7 @@ import { useState, type ChangeEvent } from 'react';
 import { usePrefs } from '../prefs';
 import { LogoMark } from './Brand';
 import { TopControls } from './TopControls';
-import { IconClipboard, IconFile, IconFolder, IconGroup, IconLines, IconLock, IconSearch, IconStethoscope, IconUpload } from './Icons';
+import { IconChart, IconClipboard, IconFile, IconFolder, IconGroup, IconLines, IconLock, IconSearch, IconShield, IconStethoscope, IconUpload } from './Icons';
 import { SAMPLE_KINDS, type SampleKind } from '../lib/samples';
 import type { RecentFile } from '../lib/recent';
 import { fmtSize } from '../lib/format';
@@ -24,7 +24,8 @@ interface Props {
   onClearRecent: () => void;
 }
 
-const FEATURE_ICONS = [IconSearch, IconGroup, IconLines, IconStethoscope];
+// Une icône par encart de `home.features`, dans le même ordre
+const FEATURE_ICONS = [IconSearch, IconGroup, IconLines, IconStethoscope, IconChart, IconShield];
 
 export function EmptyState({ error, onFiles, onText, onSample, onPick, onPickFolder, recent, onOpenRecent, onClearRecent }: Props) {
   const { t } = usePrefs();
@@ -81,6 +82,7 @@ export function EmptyState({ error, onFiles, onText, onSample, onPick, onPickFol
                   {h.paste}
                 </button>
               </div>
+              <span className="muted hide-sm" style={{ fontSize: 12.5 }}>{h.pasteTip}</span>
               {error && <span role="alert" className="alert" style={{ fontSize: 14, whiteSpace: 'pre-line' }}>{error}</span>}
             </div>
 

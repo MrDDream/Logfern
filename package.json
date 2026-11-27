@@ -1,7 +1,7 @@
 {
   "name": "logfern",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Log viewer that runs entirely in the browser: format detection, filters, timeline, Windows .evtx and diagnosis of common errors.",
   "license": "MIT",
   "homepage": "https://mrddream.github.io/Logfern/",

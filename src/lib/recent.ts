@@ -131,15 +131,66 @@ export function canPickFolder(): boolean {
   return canPick() && typeof (window as Window & { showDirectoryPicker?: unknown }).showDirectoryPicker === 'function';
 }
 
+type DirHandle = FileSystemHandle & { values: () => AsyncIterable<FileSystemHandle> };
+
+/** Fichiers de log d'un dossier (premier niveau, triés par nom, `max` au plus). */
+async function logFilesIn(dir: DirHandle, max: number): Promise<Picked[]> {
+  const handles: FileSystemFileHandle[] = [];
+  for await (const h of dir.values()) if (h.kind === 'file' && LOG_FILE.test(h.name)) handles.push(h as FileSystemFileHandle);
+  handles.sort((a, b) => a.name.localeCompare(b.name));
+  return Promise.all(handles.slice(0, max).map(async (handle) => ({ file: await handle.getFile(), handle })));
+}
+
+/** Fichier déposé : la poignée manque quand le navigateur n'en fournit pas. */
+export interface Dropped { file: File; handle?: FileSystemFileHandle }
+
+/** Même chose par l'ancienne interface des entrées de fichiers (navigateurs sans poignées d'accès). */
+function logFilesOfEntry(dir: FileSystemDirectoryEntry, max: number): Promise<Dropped[]> {
+  return new Promise((resolve) => {
+    const reader = dir.createReader();
+    const found: FileSystemFileEntry[] = [];
+    const done = () => {
+      found.sort((a, b) => a.name.localeCompare(b.name));
+      Promise.all(found.slice(0, max).map((e) => new Promise<Dropped | null>((res) => e.file((file) => res({ file }), () => res(null)))))
+        .then((list) => resolve(list.filter((x): x is Dropped => x !== null)));
+    };
+    // Un dossier est lu par paquets : on relit jusqu'à recevoir un paquet vide
+    const read = () => reader.readEntries((batch) => {
+      if (!batch.length) { done(); return; }
+      for (const e of batch) if (e.isFile && LOG_FILE.test(e.name)) found.push(e as FileSystemFileEntry);
+      read();
+    }, done);
+    read();
+  });
+}
+
 /** Ouvre un dossier et renvoie ses fichiers de log (premier niveau, 20 au plus, par nom). null si l'utilisateur annule. */
 export async function pickFolder(max = 20): Promise<Picked[] | null> {
   try {
-    const dir = await (window as unknown as { showDirectoryPicker: () => Promise<{ values: () => AsyncIterable<FileSystemHandle> }> }).showDirectoryPicker();
-    const handles: FileSystemFileHandle[] = [];
-    for await (const h of dir.values()) if (h.kind === 'file' && LOG_FILE.test(h.name)) handles.push(h as FileSystemFileHandle);
-    handles.sort((a, b) => a.name.localeCompare(b.name));
-    return await Promise.all(handles.slice(0, max).map(async (handle) => ({ file: await handle.getFile(), handle })));
+    return await logFilesIn(await (window as unknown as { showDirectoryPicker: () => Promise<DirHandle> }).showDirectoryPicker(), max);
   } catch { return null; }
+}
+
+/**
+ * Fichiers déposés sur la page, avec leur poignée quand le navigateur en fournit ; un dossier déposé
+ * donne ses fichiers de log. À appeler pendant l'événement `drop` : les accès ne sont permis qu'à ce moment.
+ */
+export function droppedFiles(dt: DataTransfer | null, max = 20): Promise<Dropped[]> {
+  const items = Array.from(dt?.items ?? []).filter((i) => i.kind === 'file');
+  if (!items.length) return Promise.resolve(Array.from(dt?.files ?? []).map((file) => ({ file })));
+  return Promise.all(items.map((item) => {
+    const it = item as DataTransferItem & { getAsFileSystemHandle?: () => Promise<FileSystemHandle | null> };
+    // Tout ce qui dépend de l'événement est lu tout de suite, avant la première attente
+    const file = item.getAsFile();
+    const entry = typeof item.webkitGetAsEntry === 'function' ? item.webkitGetAsEntry() : null;
+    const handle = it.getAsFileSystemHandle ? it.getAsFileSystemHandle().catch(() => null) : Promise.resolve(null);
+    return handle.then(async (h): Promise<Dropped[]> => {
+      if (h?.kind === 'directory') return logFilesIn(h as DirHandle, max);
+      if (h?.kind === 'file') return [{ file: await (h as FileSystemFileHandle).getFile(), handle: h as FileSystemFileHandle }];
+      if (entry?.isDirectory) return logFilesOfEntry(entry as FileSystemDirectoryEntry, max);
+      return file ? [{ file }] : [];
+    }).catch((): Dropped[] => (file ? [{ file }] : []));
+  })).then((lists) => lists.flat());
 }
 
 /** Poignées des fichiers déposés (à appeler pendant l'événement `drop`). */

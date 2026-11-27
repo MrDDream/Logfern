@@ -4,7 +4,14 @@ import { DEFAULT_DISPLAY, usePrefs, type Density, type LogFont, type TextSize, t
 import { IconSliders } from './Icons';
 import { usePopover } from './usePopover';
 
-export function DisplaySettings({ onCustomFormat }: { onCustomFormat?: () => void }) {
+interface Props {
+  onCustomFormat?: () => void;
+  /** Suivi en direct du fichier : proposé seulement s'il peut être relu et qu'il est susceptible de grossir. */
+  live?: boolean;
+  onToggleLive?: () => void;
+}
+
+export function DisplaySettings({ onCustomFormat, live, onToggleLive }: Props) {
   const { prefs, set, t } = usePrefs();
   const { open, setOpen, ref } = usePopover<HTMLDivElement>();
 
@@ -41,6 +48,12 @@ export function DisplaySettings({ onCustomFormat }: { onCustomFormat?: () => voi
           {group<UiPrefs['detailPos']>(s.detailPos, s.positions, prefs.detailPos, (v) => set({ detailPos: v }))}
           {check(s.lineNumbers, 'lineNumbers')}
           {check(s.delta, 'delta')}
+          {onToggleLive && (
+            <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 14, cursor: 'pointer' }} title={t.viewer.liveTitle}>
+              <input type="checkbox" checked={!!live} onChange={onToggleLive} style={{ width: 18, height: 18, accentColor: 'var(--accent)' }} />
+              {t.viewer.live}
+            </label>
+          )}
           {onCustomFormat && <button type="button" className="btn btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => { setOpen(false); onCustomFormat(); }}>{t.format.button}</button>}
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => set(DEFAULT_DISPLAY)}>{s.reset}</button>

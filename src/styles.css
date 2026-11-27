@@ -51,6 +51,8 @@
   --row-fatal: rgba(255, 122, 198, .06);
   --row-bad-hover: #1E1A1D;
   --seg-o: #3D4A50; --seg-w: #E3B341; --seg-e: #FF7B72;
+  /* Rapport imprimable : papier blanc et trio de couleurs validé sur fond clair (skill dataviz) */
+  --paper: #FFFFFF; --print-e: #C7372F; --print-w: #B8860B; --print-o: #2F72C4;
   --tv-str: #A8DDB0; --tv-num: #F4AE77; --tv-bool: #8CCBFF; --tv-null: #8D999F;
   --stack: #FFB4AC;
   --sev-high: #FF948A; --sev-medium: #EDC566; --sev-low: #8CCBFF;
@@ -65,7 +67,8 @@
   --mono-font: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
-:root[data-theme="light"] {
+/* Le rapport imprimable reprend le thème clair, quel que soit le thème affiché */
+:root[data-theme="light"], .print-report {
   color-scheme: light;
   --bg: #F4F6F5;
   --panel: #FFFFFF;
@@ -326,7 +329,7 @@ details > summary { cursor: pointer; padding: 6px 0; }
 .sample { flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 6px; padding: 16px 18px; white-space: normal; text-align: left; min-height: 82px; }
 .sample .t { font-size: 15px; font-weight: 600; color: var(--text-strong); }
 .sample .s { font-size: 13px; font-weight: 400; color: var(--text-2); line-height: 1.45; }
-.features { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .feature { padding: 20px; display: flex; flex-direction: column; gap: 9px; }
 .feature b { font-size: 15.5px; color: var(--text-strong); }
 .feature span { font-size: 14px; line-height: 1.6; color: var(--text-2); }
@@ -615,3 +618,74 @@ details > summary { cursor: pointer; padding: 6px 0; }
 .format-preview .raw { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 0; background: transparent; padding: 0; color: var(--text-2); }
 .format-preview .parsed { display: flex; align-items: center; gap: 10px; font-size: 12.5px; min-width: 0; }
 .format-preview .parsed .msg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-strong); }
+
+/* Onglets du panneau Statistiques */
+.stabs { display: flex; gap: 2px; padding: 0 12px; border-bottom: 1px solid var(--border); overflow-x: auto; flex: none; scrollbar-width: thin; }
+.stabs [role="tab"] { flex: none; min-height: 40px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--text-2); font: 500 13.5px var(--ui-font); cursor: pointer; white-space: nowrap; }
+.stabs [role="tab"]:hover { color: var(--text-strong); }
+.stabs [role="tab"][aria-selected="true"] { color: var(--text-strong); border-bottom-color: var(--accent); }
+.stabs [role="tab"]:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 6px; }
+.section-head .btn { margin-left: auto; }
+.section-head .lbl + span { margin-left: 2px; }
+
+/* Arbre des processus */
+.ptree-tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.ptree-tools .field { flex: 1 1 200px; min-width: 0; }
+.ptree { display: flex; flex-direction: column; gap: 2px; }
+.pnode { display: flex; align-items: flex-start; gap: 4px; min-width: 0; }
+.pnode .ptoggle { flex: none; width: 24px; min-width: 24px; height: 24px; padding: 0; margin-top: 5px; }
+.pmain { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 6px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--text); text-align: left; font: 12.5px/1.4 var(--ui-font); cursor: pointer; }
+.pmain:hover { background: var(--hover); }
+.pmain:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.phead { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.phead b { color: var(--text-strong); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phead .open { color: var(--warn-text); }
+.phead > span { white-space: nowrap; }
+.pcmd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-size: 12px; }
+.pmeta { font-size: 12px; }
+
+/* Repères sur la frise : rafales d'erreurs (bandes) et lignes épinglées */
+.hist-marks { position: relative; height: 14px; }
+.hmark { position: absolute; top: 2px; height: 10px; padding: 0; border: 0; cursor: pointer; }
+.hmark.burst { border-radius: 3px; background: color-mix(in srgb, var(--sev-high) 55%, transparent); }
+.hmark.burst:hover { background: var(--sev-high); }
+.hmark.pin { top: 0; width: 14px; height: 14px; margin-left: -7px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--panel); color: var(--accent); }
+.hmark.pin:hover { background: var(--accent-bg); }
+.hmark:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+/* Formulaire d'une règle de diagnostic personnelle */
+.rule-form { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
+.rule-form label { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.rule-form .rule-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+.rule-form .check { flex-direction: row; align-items: center; gap: 8px; font-size: 13.5px; cursor: pointer; min-height: 38px; }
+.rule-form .check input { width: 17px; height: 17px; accent-color: var(--accent); }
+
+/* Rapport imprimable : absent de l'écran, seul visible à l'impression */
+.print-report { display: none; }
+@media print {
+  @page { margin: 14mm; }
+  html, body { background: var(--paper) !important; height: auto !important; overflow: visible !important; }
+  body > *:not(.print-report) { display: none !important; }
+  .print-report { display: block; background: var(--paper); color: var(--text); font: 11pt/1.5 var(--ui-font); }
+  .print-report h1 { font-size: 18pt; margin: 0 0 2pt; color: var(--text-strong); }
+  .print-report h2 { font-size: 13pt; margin: 16pt 0 6pt; padding-bottom: 3pt; border-bottom: 1px solid var(--border-3); color: var(--text-strong); break-after: avoid; }
+  .print-report h3 { font-size: 11.5pt; margin: 0 0 2pt; color: var(--text-strong); break-after: avoid; }
+  .print-report header p, .print-report footer, .print-sub { color: var(--text-2); font-size: 9.5pt; margin: 0; }
+  .print-report footer { margin-top: 18pt; padding-top: 6pt; border-top: 1px solid var(--border-3); }
+  .print-report p { margin: 3pt 0; }
+  .print-report ol, .print-report ul { margin: 3pt 0; padding-left: 16pt; }
+  .print-report code { font: 9pt/1.4 var(--mono-font); background: transparent; border: 0; padding: 0; color: var(--text-strong); overflow-wrap: anywhere; }
+  .print-meta { margin: 10pt 0; display: grid; gap: 2pt; }
+  .print-meta > div { display: flex; gap: 8pt; }
+  .print-meta dt { min-width: 70pt; color: var(--text-2); }
+  .print-meta dd { margin: 0; }
+  .print-item { margin: 0 0 9pt; break-inside: avoid; display: flex; flex-direction: column; gap: 1pt; }
+  .print-chart { margin: 10pt 0 0; break-inside: avoid; }
+  .print-chart figcaption { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4pt 14pt; margin-bottom: 4pt; }
+  .print-chart svg { width: 100%; height: auto; display: block; }
+  .print-chart text { font-family: var(--ui-font); }
+  .print-legend { display: inline-flex; flex-wrap: wrap; gap: 4pt 12pt; font-size: 9.5pt; color: var(--text); }
+  .print-legend span { display: inline-flex; align-items: center; gap: 4pt; }
+  .print-legend i { width: 9pt; height: 9pt; border-radius: 2pt; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .print-chart rect { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+}

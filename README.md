@@ -41,18 +41,19 @@ draws a timeline you can select, and explains the errors it recognises with conc
 
 - **Automatic format detection** — plain text with levels, JSON lines, logfmt, syslog, web access logs, container, database and Windows event logs, even mixed in one file.
 - **Windows event logs, natively** — open `.evtx` files directly (built-in binary decoder), or Event Viewer exports (CSV, TXT, XML) and PowerShell `Get-WinEvent | ConvertTo-Json`. Common events get readable, translated messages and a structured view (event ID, provider, log, computer, user, event data); coded values are spelled out (logon types, status codes, well-known SIDs, privileges, access rights). **User sessions** pair each logon with its logoff.
-- **Diagnosis** — more than 60 built-in rules for Windows (services, logons, Active Directory, SQL Server, Hyper-V, Remote Desktop, scheduled tasks, BitLocker, DNS, DHCP, printing), Linux, containers and Kubernetes, web servers, applications and databases (crashing services, unexpected reboots, failed logons, OOM killer, full disks, SSH brute force, TLS certificates, 5xx errors, image pull failures, connection pools, deadlocks…). Each one explains what it means, lists what to check with ready-to-run commands, and offers search links. The **Diagnose** view summarises every issue found in the file, filters to its entries in one click and exports a Markdown report.
+- **Diagnosis** — more than 60 built-in rules for Windows (services, logons, Active Directory, SQL Server, Hyper-V, Remote Desktop, scheduled tasks, BitLocker, DNS, DHCP, printing), Linux, containers and Kubernetes, web servers, applications and databases (crashing services, unexpected reboots, failed logons, OOM killer, full disks, SSH brute force, TLS certificates, 5xx errors, image pull failures, connection pools, deadlocks…). Each one explains what it means, lists what to check with ready-to-run commands, and offers search links. The **Diagnose** view summarises every issue found in the file, filters to its entries in one click and exports a Markdown report. You can add **your own rules** (a text or a Windows event ID, with your explanation and checks); error bursts and pinned lines are marked on the timeline.
 - **Search that scales with you** — type words (all required), `"exact phrases"`, `-exclusions`, and field filters such as `level:>=warn`, `source:nginx` or `status:>=500`; or switch to a regular expression. Level chips, a source filter with suggestions, a time range dragged on the histogram, a **day and time-of-day filter** (one day or several, between two hours, before or after) and, for Windows logs, an **event ID filter** complete it.
 - **Several files at once** — open or drop multiple files (or a `.zip`); each one gets its own tab with its own filters. **All files** merges them into a single timeline to correlate, say, an application error with the system log.
 - **Incidents and novelties** — error bursts are detected and summarised (when, how many, which messages); pick a period to list the messages that appear in it for the first time, and spot rare warnings and errors.
 - **Follow an identifier** — click a request, session or logon ID to see its thread across lines, and across files in the merged view.
 - **Charts and comparisons** — plot a numeric field over time (average, 95th percentile, maximum…), compare a period with the one before it, or two files of the merged view.
-- **Statistics** — most frequent sources, messages, IPs, paths, HTTP statuses or event IDs among the filtered entries; click a value to filter on it.
+- **Statistics, in tabs** — most frequent sources, messages, IPs, paths, HTTP statuses or event IDs among the filtered entries (click a value to filter on it), the chart, the comparisons and, for Windows logs, sessions, security and processes.
+- **Windows investigation** — a **security summary** (failed logons by account, origin and reason, lockouts, account and group changes, new services and tasks, cleared logs), the **process tree** (events 4688/4689 and Sysmon 1/5, with command lines and durations) and **Remote Desktop sessions** (connection, disconnection, reconnection, sign-out).
 - **See what matters** — group messages that only differ by numbers, IDs or hex values; pin entries and attach notes (included in the report); show the gap since the previous line; jump to a time; view the lines around an entry.
 - **Comfortable to read** — dark and light themes, adjustable spacing, text size and log font, local time or UTC, details panel on the right or below, resizable columns, custom highlights, saved filters, indented JSON and SQL, stack traces with library frames folded. Works on a phone, and passes an automated accessibility check in both themes.
-- **Export** — the filtered entries as text, CSV or JSON, and the diagnosis as a Markdown report.
+- **Export** — the filtered entries as text, CSV (one column per field) or JSON; the diagnosis as a Markdown report or a **printable page** (or PDF) with the timeline; and your **settings** (saved filters, highlights, line formats, rules, display) as a file to move to another computer.
 - **Big files** — up to 250,000 entries. Parsing runs in a background worker and the list scrolls continuously, so the page stays responsive.
-- **Works offline** — installable; once loaded, it runs without a connection. Installed, it can be chosen in “Open with” for log files. In Chrome and Edge it also lists recent files with their last filters (kept on your device), opens a whole folder, and follows a file live as it grows.
+- **Works offline** — installable; once loaded, it runs without a connection. Installed, it can be chosen in “Open with” for log files. Paste a log with Ctrl+V on the home page, or drop a whole folder. In Chrome and Edge it also lists recent files with their last filters (kept on your device), opens a whole folder, and follows a file live as it grows.
 - **Private by design** — no server, no account, no tracking, fonts bundled locally. A Content Security Policy (`connect-src 'none'`) makes the browser itself refuse any network request from the page. Search links open only when you click them, with personal data (IPs, e-mails, IDs, user paths) stripped from the query.
 
 ## Supported formats
@@ -138,16 +139,21 @@ src/
     loadWorker.ts   the same, in a Web Worker (driven by loadClient.ts)
     incidents.ts    error bursts, new and rare messages, identifiers to follow
     series.ts       field chart data, period and file comparison
-    sessions.ts     Windows logon sessions
+    sessions.ts     Windows logon and Remote Desktop sessions
+    winSecurity.ts  security summary of a Windows log
+    processes.ts    process tree (4688 / 4689, Sysmon)
     csv.ts          CSV / TSV tables
     customFormat.ts user-defined line format
     suggest.ts      search suggestions
     pretty.ts       JSON / XML / SQL formatting, stack-trace folding
     export.ts       CSV and JSON export
+    download.ts     file downloads created in the browser
     recent.ts       recent files (IndexedDB, Chromium)
     samples.ts      generated sample files
   i18n/           English and French dictionaries
-  components/     viewer, details, diagnosis and statistics panels, tabs, settings…
+  components/     viewer (Viewer assembles Toolbar, FilterBar, Histogram, LogList and the side panels), tabs, settings…
+  saved.ts        saved filters, highlights, formats and rules; settings export / import
+  whatsnew.ts     release notes shown after an update
   prefs.tsx       language, theme and display preferences
   saved.ts        saved filters, highlights and search history
 e2e/              Playwright tests
@@ -155,6 +161,9 @@ docs/logo/        logo and icon (SVG)
 ```
 
 ### Adding a diagnosis rule
+
+For a rule of your own, use “Add a rule” in the Diagnose panel: it is stored in your browser and travels with
+the exported settings. The steps below are for rules built into logfern.
 
 Rules live in `src/lib/diagnose.ts`. A rule has an `id`, a `platform`, a `severity`, a `test`
 (a Windows provider + event IDs, or a regular expression on the message), a bilingual title,

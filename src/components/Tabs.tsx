@@ -27,6 +27,8 @@ export const MERGED_TAB = -1;
 interface Props {
   tabs: Tab[];
   activeId: number;
+  /** Onglets dont le fichier est suivi en direct. */
+  live?: ReadonlySet<number>;
   onSelect: (id: number) => void;
   onClose: (id: number) => void;
   onOpen: (files: File[]) => void;
@@ -34,7 +36,7 @@ interface Props {
   onPick?: () => void;
 }
 
-export function Tabs({ tabs, activeId, onSelect, onClose, onOpen, onPick }: Props) {
+export function Tabs({ tabs, activeId, live, onSelect, onClose, onOpen, onPick }: Props) {
   const { t } = usePrefs();
   const strip = useRef<HTMLDivElement>(null);
 
@@ -88,6 +90,7 @@ export function Tabs({ tabs, activeId, onSelect, onClose, onOpen, onPick }: Prop
                 onClick={() => onSelect(tab.id)} onKeyDown={(e) => onKey(e, i)}>
                 <span className="tab-name mono">{d.fileName}</span>
                 <span className="tab-meta">
+                  {live?.has(tab.id) && <><span className="live-dot on" aria-hidden="true" /><span className="sr">{t.viewer.liveOn} · </span></>}
                   {nErr > 0 && <span className="dot dot-error" aria-hidden="true" />}
                   {t.viewer.entries(fmtNum(total), total)} · {fmtSize(d.fileSize)}{active ? ' · ' + fmt : ''}
                 </span>

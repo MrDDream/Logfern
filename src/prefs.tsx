@@ -40,6 +40,24 @@ function load(): UiPrefs {
   } catch { return DEFAULTS; }
 }
 
+/** Valeurs admises de chaque réglage. */
+const ALLOWED: { [K in keyof UiPrefs]: readonly UiPrefs[K][] } = {
+  lang: ['en', 'fr'], theme: ['dark', 'light', 'auto'], density: ['compact', 'comfortable', 'spacious'], textSize: ['s', 'm', 'l', 'xl'],
+  font: ['jetbrains', 'system', 'inter'], lineNumbers: [true, false], tz: ['local', 'utc'], delta: [true, false], detailPos: ['right', 'bottom'],
+};
+
+/** Ne garde d'un objet que les réglages connus dont la valeur est admise (import d'un fichier de réglages). */
+export function cleanPrefs(x: unknown): Partial<UiPrefs> {
+  const out: Record<string, unknown> = {};
+  if (x && typeof x === 'object') {
+    for (const k of Object.keys(ALLOWED) as (keyof UiPrefs)[]) {
+      const v = (x as Record<string, unknown>)[k];
+      if ((ALLOWED[k] as readonly unknown[]).includes(v)) out[k] = v;
+    }
+  }
+  return out as Partial<UiPrefs>;
+}
+
 const DICTS: Record<Lang, Dict> = { en, fr };
 
 // Variables CSS appliquées à la racine selon les réglages d'affichage

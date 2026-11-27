@@ -6,17 +6,18 @@ import { usePrefs } from './prefs';
 import { Brand } from './components/Brand';
 import { EmptyState } from './components/EmptyState';
 import { TopControls } from './components/TopControls';
-import { HelpDialog, Tour } from './components/Help';
+import { HelpDialog, Tour, WhatsNewDialog } from './components/Help';
+import { APP_VERSION, markNewsSeen, pendingNews, RELEASES, type Release } from './whatsnew';
 import { IconHelp } from './components/Icons';
 import { IconDownload } from './components/Icons';
 import { Viewer } from './components/Viewer';
 import { MERGED_TAB, Tabs, type Tab } from './components/Tabs';
 import { mergeData, mergeIssues } from './lib/merge';
 import { unzip } from './lib/zip';
-import { addRecent, canPick, canPickFolder, clearRecent, droppedHandles, fileKey, listRecent, pickFiles, pickFolder, readRecent, saveState, type RecentFile, type ViewerState } from './lib/recent';
+import { addRecent, canPick, canPickFolder, clearRecent, droppedFiles, fileKey, listRecent, pickFiles, pickFolder, readRecent, saveState, type RecentFile, type ViewerState } from './lib/recent';
 import { applyFormat, compileFormat, matchRate } from './lib/customFormat';
 import { diagnoseAll, type Issue } from './lib/diagnose';
-import { savedActions } from './saved';
+import { savedActions, useSaved } from './saved';
 import type { LoadedData } from './lib/load';
 import { LoadError, type Progress, type ProgressStep } from './lib/load';
 import { openFile, openText as loadTextJob, type LoadResult } from './lib/loadClient';
@@ -24,6 +25,11 @@ import { fmtSize } from './lib/format';
 import { makeSample, type SampleKind } from './lib/samples';
 import type { Dict } from './i18n/en';
 
+/**
+ * Un fichier peut être suivi en direct s'il est relisible (poignée) et susceptible de grossir :
+ * ni export Windows, ni archive, ni fichier compressé.
+ */
+const canFollow = (tab: Tab) => !!tab.handle && (tab.data.kind === null || tab.data.kind === 'csv') && !/\.(gz|zip|evtx|bz2|xz|7z)$/i.test(tab.data.fileName);
 /** Taille maximale d'un fichier suivi en direct (il est relu en entier à chaque changement). */
 const LIVE_MAX = 100 * 1024 * 1024;
 /** Au-delà de cette taille, on demande confirmation avant d'ouvrir le fichier. */
@@ -99,6 +105,10 @@ export default function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+  // Nouveautés : annoncées par un bandeau après une mise à jour, consultables depuis l'aide
+  const [news, setNews] = useState<Release[]>(pendingNews);
+  const [newsOpen, setNewsOpen] = useState<Release[] | null>(null);
+  const dismissNews = () => { markNewsSeen(); setNews([]); };
   const [updateReady, setUpdateReady] = useState(false);
   useEffect(() => {
     const on = () => setUpdateReady(true);
@@ -257,6 +267,35 @@ export default function App() {
     openText(s.text, s.name);
   };
 
+  // Règles de diagnostic personnelles modifiées : le diagnostic des fichiers ouverts est recalculé
+  const rules = useSaved().rules;
+  const firstRules = useRef(true);
+  useEffect(() => {
+    if (firstRules.current) { firstRules.current = false; return; }
+    tabsRef.current = tabsRef.current.map((x) => ({ ...x, issues: laterIssues(x.data) }));
+    setTabs(tabsRef.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rules]);
+
+  // Coller sur la page d'accueil : le texte ou les fichiers du presse-papiers sont ouverts directement
+  const textRef = useRef(t);
+  textRef.current = t;
+  const pasteRef = useRef({ openFiles, openText });
+  pasteRef.current = { openFiles, openText };
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      const tag = (el?.tagName || '').toLowerCase();
+      if (tabsRef.current.length || busy.current || tag === 'input' || tag === 'textarea' || el?.isContentEditable) return;
+      const files = Array.from(e.clipboardData?.files ?? []);
+      const text = e.clipboardData?.getData('text/plain') ?? '';
+      if (files.length) { e.preventDefault(); pasteRef.current.openFiles(files); }
+      else if (text.trim()) { e.preventDefault(); pasteRef.current.openText(text, 'pasted.log'); }
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, []);
+
   // Glisser-déposer sur toute la fenêtre
   const openHandlesRef = useRef(openWithHandles);
   openHandlesRef.current = openWithHandles;
@@ -287,11 +326,10 @@ export default function App() {
       e.preventDefault();
       dragDepth.current = 0;
       setDragging(false);
-      const files = Array.from(e.dataTransfer?.files ?? []);
-      if (!files.length) return;
-      // Les poignées doivent être demandées pendant l'événement ; elles arrivent dans le même ordre que les fichiers
-      droppedHandles(e.dataTransfer).then((handles) => {
-        openHandlesRef.current(files.map((file, i) => ({ file, handle: handles.length === files.length ? handles[i] : undefined })));
+      // Fichiers et dossiers déposés ; les accès doivent être demandés pendant l'événement
+      droppedFiles(e.dataTransfer).then((list) => {
+        if (list.length) openHandlesRef.current(list);
+        else setErrors([new Error(textRef.current.home.folderEmpty)]);
       });
     };
     window.addEventListener('dragenter', onEnter);
@@ -325,7 +363,7 @@ export default function App() {
       {tabs.length > 0 && (
         <header className="topbar">
           <Brand />
-          <Tabs tabs={tabs} activeId={activeId} onSelect={selectTab} onClose={closeTab} onOpen={openFiles} onPick={pick} />
+          <Tabs tabs={tabs} activeId={activeId} live={live} onSelect={selectTab} onClose={closeTab} onOpen={openFiles} onPick={pick} />
           <div className="topbar-end">
             {/* Le lecteur actif y place ses boutons (statistiques, diagnostic) */}
             <div className="viewer-actions" ref={setActionsEl} />
@@ -333,6 +371,13 @@ export default function App() {
             <TopControls />
           </div>
         </header>
+      )}
+      {news.length > 0 && (
+        <div className="tour-invite" role="status">
+          <span>{t.news.banner(APP_VERSION)}</span>
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => { setNewsOpen(news); dismissNews(); }}>{t.news.see}</button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={dismissNews}>{t.news.dismiss}</button>
+        </div>
       )}
       {tabs.length > 0 && !tourSeen && !touring && (
         <div className="tour-invite" role="status">
@@ -345,7 +390,7 @@ export default function App() {
         <div key={tab.id} className="tabpane" hidden={tab.id !== activeId}>
           <Viewer data={tab.data} issues={tab.issues} active={tab.id === activeId} actionsEl={actionsEl} initial={tab.initial}
             onState={tab.persist ? (st) => { saveState(tab.key, st); } : undefined}
-            live={live.has(tab.id)} onToggleLive={tab.handle ? () => toggleLive(tab.id) : undefined}
+            live={live.has(tab.id)} onToggleLive={canFollow(tab) ? () => toggleLive(tab.id) : undefined}
             onReplaceData={(d) => replaceData(tab.id, d)} />
         </div>
       ))}
@@ -377,7 +422,9 @@ export default function App() {
       )}
 
       {formatNote && <div className="toast" role="status">{formatNote}</div>}
-      {helpOpen && <HelpDialog onClose={() => setHelpOpen(false)} onTour={tabs.length > 0 ? () => { setHelpOpen(false); setTouring(true); } : null} />}
+      {helpOpen && <HelpDialog onClose={() => setHelpOpen(false)} onTour={tabs.length > 0 ? () => { setHelpOpen(false); setTouring(true); } : null}
+        onNews={() => { setHelpOpen(false); setNewsOpen(RELEASES); }} />}
+      {newsOpen && <WhatsNewDialog releases={newsOpen} onClose={() => setNewsOpen(null)} />}
       {touring && tabs.length > 0 && <Tour onEnd={endTour} />}
 
       {updateReady && (
